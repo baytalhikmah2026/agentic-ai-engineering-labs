@@ -13,9 +13,11 @@ from rich.table import Table
 
 from sovereign_hq import __version__
 from sovereign_hq.agent.briefing import write_brief
+from sovereign_hq.agent.guards import AgentStopped
 from sovereign_hq.agent.profiles import list_profiles, load_profile
 from sovereign_hq.agent.react import ReActAgent
 from sovereign_hq.agent.tools import build_tools
+from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.llm.client import LLM
@@ -87,9 +89,15 @@ def ask(
     settings = get_settings()
     tools = build_tools(SeedData(settings.data_dir))
     agent_profile = load_profile(profile, settings.profiles_dir)
-    agent = ReActAgent(LLM(settings), tools, agent_profile, on_event=show_event)
+    agent = ReActAgent(
+        LLM(settings), tools, agent_profile, max_steps=settings.max_steps, on_event=show_event
+    )
     console.print(f"[bold]{agent_profile.role}[/] ({agent_profile.name}) is working on it...")
-    result = agent.run(question)
+    try:
+        result = agent.run(question)
+    except (AgentStopped, RetryDepthExceeded) as error:
+        console.print(Panel(str(error), title="Agent stopped", border_style="red"))
+        raise typer.Exit(code=1) from None
     console.print(
         Panel(result.answer, title=f"Final answer after {result.steps} step(s)", style="bold")
     )

@@ -15,6 +15,9 @@ INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 
 # Codes -32000 to -32099 are reserved for server errors; Sovereign HQ defines its own here.
+AGENT_STOPPED = -32000
+STEP_LIMIT = -32001
+LOOP_DETECTED = -32002
 NOT_FOUND = -32004
 
 

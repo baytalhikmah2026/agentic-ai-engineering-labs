@@ -3,10 +3,15 @@
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from ollama import Client
 
+from sovereign_hq.core.retry import guarded_retry
 from sovereign_hq.core.settings import Settings
 from sovereign_hq.llm.sampling import PRESETS, SamplingProfile
+
+# Errors worth another try: the model server is unreachable or did not answer in time.
+TRANSIENT_ERRORS = (ConnectionError, httpx.TimeoutException)
 
 
 @dataclass(frozen=True)
@@ -28,6 +33,7 @@ class LLM:
             host=str(settings.ollama_host).rstrip("/"), timeout=settings.request_timeout
         )
 
+    @guarded_retry(max_depth=3, base_delay=1.0, retry_on=TRANSIENT_ERRORS)
     def chat(
         self,
         messages: list[dict[str, str]],

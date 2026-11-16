@@ -8,13 +8,24 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from sovereign_hq import __version__
+from sovereign_hq.agent.guards import AgentStopped, LoopDetected, StepLimitExceeded
 from sovereign_hq.agent.profiles import load_profile
 from sovereign_hq.agent.react import ReActAgent
 from sovereign_hq.agent.tools import build_tools
+from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.llm.client import LLM
-from sovereign_hq.protocol.jsonrpc import NOT_FOUND, Dispatcher, RpcError
+from sovereign_hq.protocol.jsonrpc import (
+    AGENT_STOPPED,
+    LOOP_DETECTED,
+    NOT_FOUND,
+    STEP_LIMIT,
+    Dispatcher,
+    RpcError,
+)
+
+STOP_CODES = {StepLimitExceeded: STEP_LIMIT, LoopDetected: LOOP_DETECTED}
 
 
 class NoParams(BaseModel):
@@ -50,7 +61,11 @@ def build_dispatcher(settings: Settings) -> Dispatcher:
             profile = load_profile(params.profile, settings.profiles_dir)
         except FileNotFoundError:
             raise RpcError(NOT_FOUND, "Profile not found", {"profile": params.profile}) from None
-        result = ReActAgent(LLM(settings), tools, profile).run(params.question)
+        agent = ReActAgent(LLM(settings), tools, profile, max_steps=settings.max_steps)
+        try:
+            result = agent.run(params.question)
+        except (AgentStopped, RetryDepthExceeded) as error:
+            raise RpcError(STOP_CODES.get(type(error), AGENT_STOPPED), str(error)) from None
         return {"answer": result.answer, "steps": result.steps, "profile": profile.name}
 
     dispatcher.register("system.ping", NoParams, ping)

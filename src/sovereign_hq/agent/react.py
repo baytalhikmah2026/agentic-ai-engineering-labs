@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from sovereign_hq.agent.guards import AgentStopped, LoopGuard, StepGuard
 from sovereign_hq.agent.profiles import AgentProfile
 from sovereign_hq.agent.prompts import build_system_prompt
 from sovereign_hq.agent.schemas import AgentStep
@@ -26,7 +27,7 @@ class ReActAgent:
         llm: LLM,
         tools: dict[str, Tool],
         profile: AgentProfile,
-        max_steps: int = 6,
+        max_steps: int = 8,
         on_event: Callable[[str, str], None] | None = None,
     ) -> None:
         unknown = [name for name in profile.allowed_tools if name not in tools]
@@ -47,7 +48,10 @@ class ReActAgent:
             {"role": "system", "content": self.system_prompt()},
             {"role": "user", "content": question},
         ]
-        for step_number in range(1, self.max_steps + 1):
+        steps = StepGuard(self.max_steps)
+        loops = LoopGuard()
+        while True:
+            step_number = steps.tick()
             try:
                 step = generate_structured(
                     self.llm,
@@ -56,15 +60,16 @@ class ReActAgent:
                     on_repair=lambda problems: self.on_event("repair", problems),
                 )
             except StructuredOutputError as error:
-                return AgentResult(f"The agent stopped: {error}", step_number)
+                raise AgentStopped(str(error)) from error
             messages.append({"role": "assistant", "content": step.model_dump_json()})
             self.on_event("model", step.model_dump_json(indent=2))
             if step.final_answer is not None:
                 return AgentResult(step.final_answer, step_number)
-            observation = self.act(step.action or "", step.action_input)
+            action = step.action or ""
+            warning = loops.check(action, step.action_input)
+            observation = warning or self.act(action, step.action_input)
             self.on_event("observation", observation)
             messages.append({"role": "user", "content": f"Observation: {observation}"})
-        return AgentResult("I could not finish within the step limit.", self.max_steps)
 
     def act(self, name: str, args: dict[str, Any]) -> str:
         if name in self.tools:
