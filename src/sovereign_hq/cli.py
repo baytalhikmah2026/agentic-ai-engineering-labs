@@ -4,6 +4,7 @@ import platform
 from typing import Annotated
 
 import typer
+import uvicorn
 from ollama import Client
 from pydantic import ValidationError
 from rich.console import Console
@@ -91,6 +92,15 @@ def ask(
     result = agent.run(question)
     console.print(
         Panel(result.answer, title=f"Final answer after {result.steps} step(s)", style="bold")
+    )
+
+
+@app.command()
+def serve() -> None:
+    """Start the JSON-RPC 2.0 server at http://<api_host>:<api_port>/rpc."""
+    settings = get_settings()
+    uvicorn.run(
+        "sovereign_hq.api:create_app", factory=True, host=settings.api_host, port=settings.api_port
     )
 
 

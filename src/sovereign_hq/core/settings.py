@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     sampling: Literal["logic", "balanced", "creative"] = "logic"
     data_dir: Path = Path("data")
     profiles_dir: Path = Path("agents/profiles")
+    api_host: str = "127.0.0.1"
+    api_port: int = Field(default=8100, ge=1024, le=65535)
 
 
 @lru_cache
