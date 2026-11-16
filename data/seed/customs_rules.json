@@ -1,0 +1,14 @@
+{
+  "AE": {"country": "United Arab Emirates", "documents": ["commercial invoice", "certificate of origin", "packing list"], "cold_chain_inspection": true, "clearance_days": 2},
+  "DE": {"country": "Germany", "documents": ["commercial invoice"], "cold_chain_inspection": false, "clearance_days": 0},
+  "FR": {"country": "France", "documents": ["commercial invoice", "EUR.1 movement certificate"], "cold_chain_inspection": false, "clearance_days": 1},
+  "JO": {"country": "Jordan", "documents": ["commercial invoice", "certificate of origin", "import permit"], "cold_chain_inspection": true, "clearance_days": 3},
+  "MA": {"country": "Morocco", "documents": ["commercial invoice", "EUR.1 movement certificate", "packing list"], "cold_chain_inspection": false, "clearance_days": 2},
+  "NL": {"country": "Netherlands", "documents": ["commercial invoice", "A.TR movement certificate"], "cold_chain_inspection": false, "clearance_days": 1},
+  "NO": {"country": "Norway", "documents": ["commercial invoice", "health certificate"], "cold_chain_inspection": true, "clearance_days": 1},
+  "PL": {"country": "Poland", "documents": ["commercial invoice"], "cold_chain_inspection": false, "clearance_days": 0},
+  "QA": {"country": "Qatar", "documents": ["commercial invoice", "certificate of origin", "health ministry approval"], "cold_chain_inspection": true, "clearance_days": 3},
+  "SA": {"country": "Saudi Arabia", "documents": ["commercial invoice", "certificate of origin", "SFDA import permit"], "cold_chain_inspection": true, "clearance_days": 3},
+  "TN": {"country": "Tunisia", "documents": ["commercial invoice", "EUR.1 movement certificate"], "cold_chain_inspection": false, "clearance_days": 2},
+  "TR": {"country": "Turkey", "documents": ["commercial invoice", "A.TR movement certificate"], "cold_chain_inspection": false, "clearance_days": 1}
+}

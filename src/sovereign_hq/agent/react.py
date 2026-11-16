@@ -4,24 +4,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from sovereign_hq.agent.profiles import AgentProfile
+from sovereign_hq.agent.prompts import build_system_prompt
 from sovereign_hq.agent.schemas import AgentStep
 from sovereign_hq.agent.tools import Tool
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.structured import StructuredOutputError, generate_structured
-
-SYSTEM_PROMPT = """You are the dispatch assistant of Caravan Logistics.
-Answer the user's question by thinking step by step and using tools.
-
-You can use these tools:
-{tools}
-
-Reply with one JSON object and nothing else:
-- "thought": what you should do next
-- "action": the tool name, one of [{names}], or null when you give the final answer
-- "action_input": the tool input as a JSON object, {{}} when there is no action
-- "final_answer": the answer for the user, or null while you still need a tool
-
-Use a tool before you answer. Every fact in your final answer must come from an observation."""
 
 
 @dataclass(frozen=True)
@@ -31,25 +19,28 @@ class AgentResult:
 
 
 class ReActAgent:
-    """Runs the Thought, Action, Observation cycle until the model gives a final answer."""
+    """Runs the Thought, Action, Observation cycle for one agent profile."""
 
     def __init__(
         self,
         llm: LLM,
         tools: dict[str, Tool],
+        profile: AgentProfile,
         max_steps: int = 6,
         on_event: Callable[[str, str], None] | None = None,
     ) -> None:
+        unknown = [name for name in profile.allowed_tools if name not in tools]
+        if unknown:
+            raise ValueError(f"Profile {profile.name} allows unknown tools: {', '.join(unknown)}")
         self.llm = llm
-        self.tools = tools
+        self.profile = profile
+        self.all_tools = tools
+        self.tools = {name: tools[name] for name in profile.allowed_tools}
         self.max_steps = max_steps
         self.on_event = on_event or (lambda kind, text: None)
 
     def system_prompt(self) -> str:
-        return SYSTEM_PROMPT.format(
-            tools="\n".join(tool.describe() for tool in self.tools.values()),
-            names=", ".join(self.tools),
-        )
+        return build_system_prompt(self.profile, self.tools.values())
 
     def run(self, question: str) -> AgentResult:
         messages = [
@@ -76,7 +67,11 @@ class ReActAgent:
         return AgentResult("I could not finish within the step limit.", self.max_steps)
 
     def act(self, name: str, args: dict[str, Any]) -> str:
-        tool = self.tools.get(name)
-        if tool is None:
-            return f"Error: unknown tool {name}. Use one of: {', '.join(self.tools)}."
-        return tool.run(args)
+        if name in self.tools:
+            return self.tools[name].run(args)
+        if name in self.all_tools:
+            return (
+                f"Error: {name} is outside your skills as {self.profile.role}. "
+                f"Your tools: {', '.join(self.tools)}."
+            )
+        return f"Error: unknown tool {name}. Use one of: {', '.join(self.tools)}."

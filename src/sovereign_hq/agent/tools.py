@@ -41,6 +41,10 @@ class CarrierArgs(BaseModel):
     temperature_controlled: bool = Field(description="true if the cargo must stay cold")
 
 
+class CountryArgs(BaseModel):
+    country_code: str = Field(description="two-letter country code such as AE")
+
+
 def build_tools(seed: SeedData) -> dict[str, Tool]:
     """Create the tools, connected to Caravan Logistics' records."""
 
@@ -55,6 +59,13 @@ def build_tools(seed: SeedData) -> dict[str, Tool]:
         rows = [r for r in seed.carriers.values() if r["temperature_controlled"] == wanted]
         return json.dumps(rows)
 
+    def customs_rule(args: CountryArgs) -> str:
+        code = args.country_code.strip().upper()
+        rule = seed.customs_rules.get(code)
+        if rule is None:
+            return f"No customs rule for country code {args.country_code}."
+        return json.dumps({"country_code": code, **rule})
+
     tools = [
         Tool("find_shipment", "Look up one shipment by its ID.", ShipmentArgs, find_shipment),
         Tool(
@@ -62,6 +73,12 @@ def build_tools(seed: SeedData) -> dict[str, Tool]:
             "List carriers, either with or without cooled transport.",
             CarrierArgs,
             list_carriers,
+        ),
+        Tool(
+            "customs_rule",
+            "Get the import documents and checks of a destination country.",
+            CountryArgs,
+            customs_rule,
         ),
     ]
     return {tool.name: tool for tool in tools}

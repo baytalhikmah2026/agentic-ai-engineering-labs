@@ -1,6 +1,7 @@
 """The sovereign-hq command line."""
 
 import platform
+from typing import Annotated
 
 import typer
 from ollama import Client
@@ -11,6 +12,7 @@ from rich.table import Table
 
 from sovereign_hq import __version__
 from sovereign_hq.agent.briefing import write_brief
+from sovereign_hq.agent.profiles import list_profiles, load_profile
 from sovereign_hq.agent.react import ReActAgent
 from sovereign_hq.agent.tools import build_tools
 from sovereign_hq.core.seed import SeedData
@@ -74,15 +76,34 @@ def show_event(kind: str, text: str) -> None:
 
 
 @app.command()
-def ask(question: str) -> None:
-    """Ask the dispatch agent a question about Caravan Logistics' shipments."""
+def ask(
+    question: str,
+    profile: Annotated[str, typer.Option("--profile", "-p", help="Personnel file name")] = (
+        "dispatcher"
+    ),
+) -> None:
+    """Ask one of the agents a question about Caravan Logistics' shipments."""
     settings = get_settings()
     tools = build_tools(SeedData(settings.data_dir))
-    agent = ReActAgent(LLM(settings), tools, on_event=show_event)
+    agent_profile = load_profile(profile, settings.profiles_dir)
+    agent = ReActAgent(LLM(settings), tools, agent_profile, on_event=show_event)
+    console.print(f"[bold]{agent_profile.role}[/] ({agent_profile.name}) is working on it...")
     result = agent.run(question)
     console.print(
         Panel(result.answer, title=f"Final answer after {result.steps} step(s)", style="bold")
     )
+
+
+@app.command()
+def profiles() -> None:
+    """List the agents' personnel files."""
+    table = Table(title="Personnel files")
+    table.add_column("Name")
+    table.add_column("Role")
+    table.add_column("Allowed tools")
+    for item in list_profiles(get_settings().profiles_dir):
+        table.add_row(item.name, item.role, ", ".join(item.allowed_tools))
+    console.print(table)
 
 
 @app.command()

@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     request_timeout: float = Field(default=120.0, gt=0, le=600)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     data_dir: Path = Path("data")
+    profiles_dir: Path = Path("agents/profiles")
 
 
 @lru_cache

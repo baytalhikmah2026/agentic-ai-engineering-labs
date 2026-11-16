@@ -8,6 +8,7 @@ dependencies = [
     "ollama==0.6.3",
     "pydantic==2.14.3",
     "pydantic-settings==2.16.3",
+    "pyyaml==6.0.3",
     "rich==15.0.0",
     "typer==0.29.1",
 ]
