@@ -17,9 +17,11 @@ from sovereign_hq.agent.tools import build_tools
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
+from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.protocol.jsonrpc import (
     AGENT_STOPPED,
+    BUDGET_EXCEEDED,
     INVALID_STATE,
     LOOP_DETECTED,
     NOT_FOUND,
@@ -28,7 +30,11 @@ from sovereign_hq.protocol.jsonrpc import (
     RpcError,
 )
 
-STOP_CODES = {StepLimitExceeded: STEP_LIMIT, LoopDetected: LOOP_DETECTED}
+STOP_CODES = {
+    StepLimitExceeded: STEP_LIMIT,
+    LoopDetected: LOOP_DETECTED,
+    BudgetExceeded: BUDGET_EXCEEDED,
+}
 
 
 class NoParams(BaseModel):
@@ -63,21 +69,29 @@ def build_dispatcher(settings: Settings) -> Dispatcher:
             profile = load_profile(profile_name, settings.profiles_dir)
         except FileNotFoundError:
             raise RpcError(NOT_FOUND, "Profile not found", {"profile": profile_name}) from None
+        budget = TokenBudget(settings.token_budget, settings.price_per_1k_tokens)
         return ReActAgent(
-            LLM(settings), tools, profile, max_steps=settings.max_steps, approvals=store
+            LLM(settings, budget=budget),
+            tools,
+            profile,
+            max_steps=settings.max_steps,
+            approvals=store,
         )
 
     def outcome(agent: ReActAgent, run: Callable[[], AgentResult]) -> dict[str, Any]:
         try:
             result = run()
-        except (AgentStopped, RetryDepthExceeded) as error:
+        except (AgentStopped, RetryDepthExceeded, BudgetExceeded) as error:
             raise RpcError(STOP_CODES.get(type(error), AGENT_STOPPED), str(error)) from None
+        budget = agent.llm.budget
+        assert budget is not None
         return {
             "status": result.status,
             "answer": result.answer,
             "steps": result.steps,
             "approval_id": result.approval_id,
             "profile": agent.profile.name,
+            "usage": {"tokens": budget.used, "budget": budget.max_tokens, "cost": budget.cost},
         }
 
     def ping(_: NoParams) -> dict[str, Any]:

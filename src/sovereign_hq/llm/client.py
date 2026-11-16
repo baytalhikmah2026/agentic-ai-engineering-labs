@@ -8,6 +8,7 @@ from ollama import Client
 
 from sovereign_hq.core.retry import guarded_retry
 from sovereign_hq.core.settings import Settings
+from sovereign_hq.llm.budget import TokenBudget, estimate_tokens
 from sovereign_hq.llm.sampling import PRESETS, SamplingProfile
 
 # Errors worth another try: the model server is unreachable or did not answer in time.
@@ -26,9 +27,15 @@ class LLMReply:
 class LLM:
     """Sends a conversation to the chat model and returns its reply."""
 
-    def __init__(self, settings: Settings, sampling: SamplingProfile | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        sampling: SamplingProfile | None = None,
+        budget: TokenBudget | None = None,
+    ) -> None:
         self.model = settings.chat_model
         self.sampling = sampling or PRESETS[settings.sampling]
+        self.budget = budget
         self._client = Client(
             host=str(settings.ollama_host).rstrip("/"), timeout=settings.request_timeout
         )
@@ -42,6 +49,8 @@ class LLM:
         options: dict[str, Any] | None = None,
         format: dict[str, Any] | None = None,
     ) -> LLMReply:
+        if self.budget is not None:
+            self.budget.check_before(messages)
         call_options = {**self.sampling.to_options(), **(options or {})}
         if stop:
             call_options["stop"] = stop
@@ -52,8 +61,11 @@ class LLM:
             format=format,
             options=call_options,
         )
-        return LLMReply(
+        reply = LLMReply(
             text=response.message.content or "",
-            prompt_tokens=response.prompt_eval_count or 0,
+            prompt_tokens=max(response.prompt_eval_count or 0, estimate_tokens(messages)),
             completion_tokens=response.eval_count or 0,
         )
+        if self.budget is not None:
+            self.budget.record(reply.prompt_tokens, reply.completion_tokens)
+        return reply

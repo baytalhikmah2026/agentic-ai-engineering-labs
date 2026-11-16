@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     sampling: Literal["logic", "balanced", "creative"] = "logic"
     max_steps: int = Field(default=8, ge=1, le=50)
+    token_budget: int = Field(default=12000, ge=500, le=1_000_000)
+    price_per_1k_tokens: float = Field(default=0.0, ge=0)
     data_dir: Path = Path("data")
     profiles_dir: Path = Path("agents/profiles")
     state_db: Path = Path("data/state/hq.sqlite")

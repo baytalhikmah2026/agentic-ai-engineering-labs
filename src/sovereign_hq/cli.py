@@ -23,6 +23,7 @@ from sovereign_hq.core.db import open_db
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
+from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.structured import StructuredOutputError
 
@@ -83,11 +84,12 @@ def show_event(kind: str, text: str) -> None:
     console.print(Panel(text, title=kind, border_style=colours.get(kind, "cyan")))
 
 
-def make_agent(settings: Settings, profile: str) -> ReActAgent:
-    """Build an agent from its personnel file, with tools, guards and the approval desk."""
+def make_agent(settings: Settings, profile: str, budget: int | None = None) -> ReActAgent:
+    """Build an agent from its personnel file, with tools, guards, budget and approval desk."""
     agent_profile = load_profile(profile, settings.profiles_dir)
+    token_budget = TokenBudget(budget or settings.token_budget, settings.price_per_1k_tokens)
     return ReActAgent(
-        LLM(settings),
+        LLM(settings, budget=token_budget),
         build_tools(SeedData(settings.data_dir), settings.state_db),
         agent_profile,
         max_steps=settings.max_steps,
@@ -96,13 +98,33 @@ def make_agent(settings: Settings, profile: str) -> ReActAgent:
     )
 
 
-def finish(run: Callable[[], AgentResult]) -> None:
+def show_usage(budget: TokenBudget | None) -> None:
+    """Print the token usage and estimated cost of the run."""
+    if budget is None:
+        return
+    table = Table(title="Token usage")
+    for column in ("Calls", "Prompt", "Completion", "Total", "Budget", "Cost (EUR)"):
+        table.add_column(column, justify="right")
+    table.add_row(
+        str(budget.calls),
+        str(budget.prompt_tokens),
+        str(budget.completion_tokens),
+        str(budget.used),
+        str(budget.max_tokens),
+        f"{budget.cost:.4f}",
+    )
+    console.print(table)
+
+
+def finish(agent: ReActAgent, run: Callable[[], AgentResult]) -> None:
     """Run the agent and print its final answer, its stop or its approval request."""
     try:
         result = run()
-    except (AgentStopped, RetryDepthExceeded) as error:
+    except (AgentStopped, RetryDepthExceeded, BudgetExceeded) as error:
         console.print(Panel(str(error), title="Agent stopped", border_style="red"))
+        show_usage(agent.llm.budget)
         raise typer.Exit(code=1) from None
+    show_usage(agent.llm.budget)
     if result.status == "awaiting_approval":
         lines = [
             result.answer,
@@ -122,11 +144,14 @@ def ask(
     profile: Annotated[str, typer.Option("--profile", "-p", help="Personnel file name")] = (
         "dispatcher"
     ),
+    budget: Annotated[
+        int | None, typer.Option("--budget", "-b", min=100, help="Token budget for this run")
+    ] = None,
 ) -> None:
     """Ask one of the agents a question about Caravan Logistics' shipments."""
-    agent = make_agent(get_settings(), profile)
+    agent = make_agent(get_settings(), profile, budget)
     console.print(f"[bold]{agent.profile.role}[/] ({agent.profile.name}) is working on it...")
-    finish(lambda: agent.run(question))
+    finish(agent, lambda: agent.run(question))
 
 
 @approvals_app.command("list")
@@ -152,7 +177,7 @@ def decide(approval_id: str, approved: bool, reason: str, changes: dict[str, str
         raise typer.Exit(code=1) from None
     console.print(f"[bold]{approval.approval_id}[/] is now [bold]{approval.status}[/].")
     agent = make_agent(settings, approval.profile)
-    finish(lambda: agent.resume(approval))
+    finish(agent, lambda: agent.resume(approval))
 
 
 @approvals_app.command("approve")

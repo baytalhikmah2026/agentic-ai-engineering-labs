@@ -96,6 +96,8 @@ class ReActAgent:
             if warning is None and self.needs_approval(action):
                 return self.freeze(action, step.action_input, messages, step_number)
             observation = warning or self.act(action, step.action_input)
+            if self.llm.budget is not None:
+                observation = f"{observation}\n{self.llm.budget.status_line()}"
             self.on_event("observation", observation)
             messages.append({"role": "user", "content": f"Observation: {observation}"})
 
