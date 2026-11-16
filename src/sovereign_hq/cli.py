@@ -6,10 +6,15 @@ import typer
 from ollama import Client
 from pydantic import ValidationError
 from rich.console import Console
+from rich.panel import Panel
 from rich.table import Table
 
 from sovereign_hq import __version__
+from sovereign_hq.agent.react import ReActAgent
+from sovereign_hq.agent.tools import build_tools
+from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import get_settings
+from sovereign_hq.llm.client import LLM
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
 console = Console()
@@ -58,3 +63,23 @@ def check() -> None:
     if missing:
         raise typer.Exit(code=1)
     console.print("[bold green]All systems go.[/]")
+
+
+def show_event(kind: str, text: str) -> None:
+    """Print each step of the agent's reasoning while it works."""
+    if kind == "model":
+        console.print(Panel(text, title="model", border_style="yellow"))
+    else:
+        console.print(Panel(text, title=kind, border_style="cyan"))
+
+
+@app.command()
+def ask(question: str) -> None:
+    """Ask the dispatch agent a question about Caravan Logistics' shipments."""
+    settings = get_settings()
+    tools = build_tools(SeedData(settings.data_dir))
+    agent = ReActAgent(LLM(settings), tools, on_event=show_event)
+    result = agent.run(question)
+    console.print(
+        Panel(result.answer, title=f"Final answer after {result.steps} step(s)", style="bold")
+    )

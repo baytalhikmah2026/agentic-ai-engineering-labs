@@ -1,0 +1,13 @@
+shipment_id,customer,origin,destination,cargo,weight_kg,temperature_controlled,status,carrier_id,eta
+SHP-1001,Nordwind Pharma,Rotterdam NL,Dubai AE,insulin pens,420,true,in_transit,CAR-03,2026-11-20
+SHP-1002,Atlas Machinery,Hamburg DE,Istanbul TR,pump spare parts,1850,false,in_transit,CAR-01,2026-11-19
+SHP-1003,Nordwind Pharma,Antwerp BE,Riyadh SA,vaccines,310,true,awaiting_carrier,,
+SHP-1004,Medina Textiles,Izmir TR,Lyon FR,cotton fabric,2600,false,awaiting_carrier,,
+SHP-1005,Baltic Foods,Gdansk PL,Oslo NO,frozen fish,5200,true,delivered,CAR-04,2026-11-12
+SHP-1006,Helios Solar,Valencia ES,Casablanca MA,solar inverters,940,false,customs_hold,CAR-02,2026-11-21
+SHP-1007,Atlas Machinery,Hamburg DE,Warsaw PL,hydraulic valves,760,false,delivered,CAR-01,2026-11-10
+SHP-1008,Crescent Labs,Milan IT,Doha QA,blood plasma,180,true,in_transit,CAR-03,2026-11-18
+SHP-1009,Medina Textiles,Bursa TR,Rotterdam NL,wool yarn,3100,false,in_transit,CAR-05,2026-11-23
+SHP-1010,Helios Solar,Valencia ES,Tunis TN,battery modules,1200,false,awaiting_carrier,,
+SHP-1011,Baltic Foods,Gdansk PL,Hamburg DE,chilled salmon,2400,true,in_transit,CAR-04,2026-11-17
+SHP-1012,Nordwind Pharma,Rotterdam NL,Amman JO,diagnostic kits,95,false,customs_hold,CAR-02,2026-11-22

@@ -1,0 +1,7 @@
+carrier_id,name,country,mode,temperature_controlled,rate_eur_per_kg,on_time_pct
+CAR-01,Rhine Freight,DE,road,false,0.42,94
+CAR-02,Iberia Cargo,ES,sea,false,0.18,88
+CAR-03,ColdChain Air,NL,air,true,3.80,97
+CAR-04,Polar Trucks,PL,road,true,0.65,91
+CAR-05,Anatolia Express,TR,road,false,0.39,90
+CAR-06,Gulf Reefer Lines,AE,sea,true,0.55,86
