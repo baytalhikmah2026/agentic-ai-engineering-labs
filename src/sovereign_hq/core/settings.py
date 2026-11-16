@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     profiles_dir: Path = Path("agents/profiles")
     state_db: Path = Path("data/state/hq.sqlite")
+    traces_dir: Path = Path("reports/traces")
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8100, ge=1024, le=65535)
 

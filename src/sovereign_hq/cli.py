@@ -1,5 +1,6 @@
 """The sovereign-hq command line."""
 
+import json
 import platform
 from collections.abc import Callable
 from typing import Annotated
@@ -16,6 +17,7 @@ from sovereign_hq import __version__
 from sovereign_hq.agent.approvals import ApprovalStore
 from sovereign_hq.agent.briefing import write_brief
 from sovereign_hq.agent.guards import AgentStopped
+from sovereign_hq.agent.mission import dispatch_mission
 from sovereign_hq.agent.profiles import list_profiles, load_profile
 from sovereign_hq.agent.react import AgentResult, ReActAgent
 from sovereign_hq.agent.tools import build_tools
@@ -23,6 +25,7 @@ from sovereign_hq.core.db import open_db
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
+from sovereign_hq.core.trace import TraceRecorder, read_trace
 from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.structured import StructuredOutputError
@@ -84,18 +87,27 @@ def show_event(kind: str, text: str) -> None:
     console.print(Panel(text, title=kind, border_style=colours.get(kind, "cyan")))
 
 
-def make_agent(settings: Settings, profile: str, budget: int | None = None) -> ReActAgent:
-    """Build an agent from its personnel file, with tools, guards, budget and approval desk."""
+def make_agent(
+    settings: Settings, profile: str, budget: int | None = None
+) -> tuple[ReActAgent, TraceRecorder]:
+    """Build an agent with tools, guards, budget, approval desk and a trace recorder."""
     agent_profile = load_profile(profile, settings.profiles_dir)
     token_budget = TokenBudget(budget or settings.token_budget, settings.price_per_1k_tokens)
-    return ReActAgent(
+    recorder = TraceRecorder(settings.traces_dir)
+
+    def on_event(kind: str, text: str) -> None:
+        show_event(kind, text)
+        recorder(kind, text)
+
+    agent = ReActAgent(
         LLM(settings, budget=token_budget),
         build_tools(SeedData(settings.data_dir), settings.state_db),
         agent_profile,
         max_steps=settings.max_steps,
-        on_event=show_event,
+        on_event=on_event,
         approvals=ApprovalStore(settings.state_db),
     )
+    return agent, recorder
 
 
 def show_usage(budget: TokenBudget | None) -> None:
@@ -116,15 +128,18 @@ def show_usage(budget: TokenBudget | None) -> None:
     console.print(table)
 
 
-def finish(agent: ReActAgent, run: Callable[[], AgentResult]) -> None:
+def finish(agent: ReActAgent, recorder: TraceRecorder, run: Callable[[], AgentResult]) -> None:
     """Run the agent and print its final answer, its stop or its approval request."""
     try:
         result = run()
     except (AgentStopped, RetryDepthExceeded, BudgetExceeded) as error:
+        recorder("stopped", str(error))
         console.print(Panel(str(error), title="Agent stopped", border_style="red"))
         show_usage(agent.llm.budget)
         raise typer.Exit(code=1) from None
+    recorder(result.status, result.answer)
     show_usage(agent.llm.budget)
+    console.print(f"Trace: {recorder.run_id} (sovereign-hq trace {recorder.run_id})")
     if result.status == "awaiting_approval":
         lines = [
             result.answer,
@@ -149,9 +164,42 @@ def ask(
     ] = None,
 ) -> None:
     """Ask one of the agents a question about Caravan Logistics' shipments."""
-    agent = make_agent(get_settings(), profile, budget)
+    agent, recorder = make_agent(get_settings(), profile, budget)
     console.print(f"[bold]{agent.profile.role}[/] ({agent.profile.name}) is working on it...")
-    finish(agent, lambda: agent.run(question))
+    finish(agent, recorder, lambda: agent.run(question))
+
+
+@app.command()
+def dispatch(shipment_id: str) -> None:
+    """Run the full dispatch mission for one shipment: check, choose, book, report."""
+    settings = get_settings()
+    shipment_id = shipment_id.strip().upper()
+    if shipment_id not in SeedData(settings.data_dir).shipments:
+        console.print(f"[red]No shipment with ID {shipment_id}.[/]")
+        raise typer.Exit(code=1)
+    agent, recorder = make_agent(settings, "dispatcher")
+    console.print(f"[bold]Dispatch mission[/] for {shipment_id}, run {recorder.run_id}")
+    finish(agent, recorder, lambda: agent.run(dispatch_mission(shipment_id)))
+
+
+@app.command()
+def trace(run_id: str) -> None:
+    """Show a saved run: the agent's thoughts next to its actions and their results."""
+    path = get_settings().traces_dir / f"{run_id}.jsonl"
+    if not path.is_file():
+        console.print(f"[red]No trace {path}[/]")
+        raise typer.Exit(code=1)
+    table = Table(title=f"Trace {run_id}", show_lines=True)
+    for column in ("Step", "Monologue (thought)", "Action and result"):
+        table.add_column(column)
+    for record in read_trace(path):
+        if record["kind"] == "model":
+            action = record["action"] or "final answer"
+            detail = json.dumps(record["action_input"]) if record["action"] else ""
+            table.add_row(str(record["step"]), record["monologue"], f"{action} {detail}")
+        else:
+            table.add_row("", "", f"{record['kind']}: {record['text'][:300]}")
+    console.print(table)
 
 
 @approvals_app.command("list")
@@ -176,8 +224,8 @@ def decide(approval_id: str, approved: bool, reason: str, changes: dict[str, str
         console.print(f"[red]{error.args[0]}[/]")
         raise typer.Exit(code=1) from None
     console.print(f"[bold]{approval.approval_id}[/] is now [bold]{approval.status}[/].")
-    agent = make_agent(settings, approval.profile)
-    finish(agent, lambda: agent.resume(approval))
+    agent, recorder = make_agent(settings, approval.profile)
+    finish(agent, recorder, lambda: agent.resume(approval))
 
 
 @approvals_app.command("approve")
