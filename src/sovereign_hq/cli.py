@@ -10,11 +10,13 @@ from rich.panel import Panel
 from rich.table import Table
 
 from sovereign_hq import __version__
+from sovereign_hq.agent.briefing import write_brief
 from sovereign_hq.agent.react import ReActAgent
 from sovereign_hq.agent.tools import build_tools
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.llm.client import LLM
+from sovereign_hq.llm.structured import StructuredOutputError
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
 console = Console()
@@ -67,10 +69,8 @@ def check() -> None:
 
 def show_event(kind: str, text: str) -> None:
     """Print each step of the agent's reasoning while it works."""
-    if kind == "model":
-        console.print(Panel(text, title="model", border_style="yellow"))
-    else:
-        console.print(Panel(text, title=kind, border_style="cyan"))
+    colours = {"model": "yellow", "repair": "red"}
+    console.print(Panel(text, title=kind, border_style=colours.get(kind, "cyan")))
 
 
 @app.command()
@@ -83,3 +83,19 @@ def ask(question: str) -> None:
     console.print(
         Panel(result.answer, title=f"Final answer after {result.steps} step(s)", style="bold")
     )
+
+
+@app.command()
+def brief(shipment_id: str) -> None:
+    """Write a structured brief (validated JSON) about one shipment."""
+    settings = get_settings()
+    shipment = SeedData(settings.data_dir).shipments.get(shipment_id.strip().upper())
+    if shipment is None:
+        console.print(f"[red]No shipment with ID {shipment_id}.[/]")
+        raise typer.Exit(code=1)
+    try:
+        report = write_brief(LLM(settings), shipment, on_repair=lambda p: show_event("repair", p))
+    except StructuredOutputError as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from None
+    console.print_json(report.model_dump_json())

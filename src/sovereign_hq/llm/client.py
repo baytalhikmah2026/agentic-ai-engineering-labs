@@ -32,6 +32,7 @@ class LLM:
         *,
         stop: list[str] | None = None,
         options: dict[str, Any] | None = None,
+        format: dict[str, Any] | None = None,
     ) -> LLMReply:
         call_options = dict(options or {})
         if stop:
@@ -40,6 +41,7 @@ class LLM:
             model=self.model,
             messages=messages,
             think=False,
+            format=format,
             options=call_options or None,
         )
         return LLMReply(
