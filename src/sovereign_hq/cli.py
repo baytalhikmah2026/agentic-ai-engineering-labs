@@ -1,6 +1,7 @@
 """The sovereign-hq command line."""
 
 import platform
+from collections.abc import Callable
 from typing import Annotated
 
 import typer
@@ -12,18 +13,22 @@ from rich.panel import Panel
 from rich.table import Table
 
 from sovereign_hq import __version__
+from sovereign_hq.agent.approvals import ApprovalStore
 from sovereign_hq.agent.briefing import write_brief
 from sovereign_hq.agent.guards import AgentStopped
 from sovereign_hq.agent.profiles import list_profiles, load_profile
-from sovereign_hq.agent.react import ReActAgent
+from sovereign_hq.agent.react import AgentResult, ReActAgent
 from sovereign_hq.agent.tools import build_tools
+from sovereign_hq.core.db import open_db
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
-from sovereign_hq.core.settings import get_settings
+from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.structured import StructuredOutputError
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
+approvals_app = typer.Typer(help="Decide on actions that wait for a human.")
+app.add_typer(approvals_app, name="approvals")
 console = Console()
 
 
@@ -74,8 +79,41 @@ def check() -> None:
 
 def show_event(kind: str, text: str) -> None:
     """Print each step of the agent's reasoning while it works."""
-    colours = {"model": "yellow", "repair": "red"}
+    colours = {"model": "yellow", "repair": "red", "approval": "magenta"}
     console.print(Panel(text, title=kind, border_style=colours.get(kind, "cyan")))
+
+
+def make_agent(settings: Settings, profile: str) -> ReActAgent:
+    """Build an agent from its personnel file, with tools, guards and the approval desk."""
+    agent_profile = load_profile(profile, settings.profiles_dir)
+    return ReActAgent(
+        LLM(settings),
+        build_tools(SeedData(settings.data_dir), settings.state_db),
+        agent_profile,
+        max_steps=settings.max_steps,
+        on_event=show_event,
+        approvals=ApprovalStore(settings.state_db),
+    )
+
+
+def finish(run: Callable[[], AgentResult]) -> None:
+    """Run the agent and print its final answer, its stop or its approval request."""
+    try:
+        result = run()
+    except (AgentStopped, RetryDepthExceeded) as error:
+        console.print(Panel(str(error), title="Agent stopped", border_style="red"))
+        raise typer.Exit(code=1) from None
+    if result.status == "awaiting_approval":
+        lines = [
+            result.answer,
+            f"Decide with: sovereign-hq approvals approve {result.approval_id}",
+            f"         or: sovereign-hq approvals reject {result.approval_id}",
+        ]
+        console.print(Panel("\n".join(lines), title="Paused for approval", border_style="magenta"))
+        return
+    console.print(
+        Panel(result.answer, title=f"Final answer after {result.steps} step(s)", style="bold")
+    )
 
 
 @app.command()
@@ -86,21 +124,68 @@ def ask(
     ),
 ) -> None:
     """Ask one of the agents a question about Caravan Logistics' shipments."""
+    agent = make_agent(get_settings(), profile)
+    console.print(f"[bold]{agent.profile.role}[/] ({agent.profile.name}) is working on it...")
+    finish(lambda: agent.run(question))
+
+
+@approvals_app.command("list")
+def approvals_list() -> None:
+    """Show the actions waiting for a human decision."""
+    table = Table(title="Waiting for approval")
+    for column in ("Approval", "Created (UTC)", "Agent", "Action", "Input"):
+        table.add_column(column)
+    for item in ApprovalStore(get_settings().state_db).pending():
+        table.add_row(
+            item.approval_id, item.created_at, item.profile, item.action, str(item.action_input)
+        )
+    console.print(table)
+
+
+def decide(approval_id: str, approved: bool, reason: str, changes: dict[str, str]) -> None:
     settings = get_settings()
-    tools = build_tools(SeedData(settings.data_dir))
-    agent_profile = load_profile(profile, settings.profiles_dir)
-    agent = ReActAgent(
-        LLM(settings), tools, agent_profile, max_steps=settings.max_steps, on_event=show_event
-    )
-    console.print(f"[bold]{agent_profile.role}[/] ({agent_profile.name}) is working on it...")
+    store = ApprovalStore(settings.state_db)
     try:
-        result = agent.run(question)
-    except (AgentStopped, RetryDepthExceeded) as error:
-        console.print(Panel(str(error), title="Agent stopped", border_style="red"))
+        approval = store.decide(approval_id, approved, reason, changes)
+    except (KeyError, ValueError) as error:
+        console.print(f"[red]{error.args[0]}[/]")
         raise typer.Exit(code=1) from None
-    console.print(
-        Panel(result.answer, title=f"Final answer after {result.steps} step(s)", style="bold")
-    )
+    console.print(f"[bold]{approval.approval_id}[/] is now [bold]{approval.status}[/].")
+    agent = make_agent(settings, approval.profile)
+    finish(lambda: agent.resume(approval))
+
+
+@approvals_app.command("approve")
+def approvals_approve(
+    approval_id: str,
+    change: Annotated[
+        list[str] | None, typer.Option("--set", help="Change an input before approving: key=value")
+    ] = None,
+) -> None:
+    """Approve a waiting action (optionally with changed inputs) and resume the agent."""
+    changes = dict(item.split("=", 1) for item in change or [])
+    decide(approval_id, True, "", changes)
+
+
+@approvals_app.command("reject")
+def approvals_reject(
+    approval_id: str,
+    reason: Annotated[str, typer.Option("--reason", help="Why the action is rejected")] = "",
+) -> None:
+    """Reject a waiting action and let the agent explain it to the user."""
+    decide(approval_id, False, reason, {})
+
+
+@app.command()
+def bookings() -> None:
+    """List the carrier bookings made so far."""
+    table = Table(title="Bookings")
+    for column in ("Shipment", "Carrier", "Booked at (UTC)"):
+        table.add_column(column)
+    with open_db(get_settings().state_db) as db:
+        for row in db.execute("SELECT * FROM bookings ORDER BY booked_at"):
+            table.add_row(row["shipment_id"], row["carrier_id"], row["booked_at"])
+    console.print(table)
 
 
 @app.command()

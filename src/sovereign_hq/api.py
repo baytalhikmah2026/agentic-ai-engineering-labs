@@ -1,6 +1,7 @@
 """The HTTP door of Sovereign HQ: one JSON-RPC 2.0 endpoint at /rpc."""
 
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Literal
 
 from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -8,9 +9,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from sovereign_hq import __version__
+from sovereign_hq.agent.approvals import ApprovalStore
 from sovereign_hq.agent.guards import AgentStopped, LoopDetected, StepLimitExceeded
 from sovereign_hq.agent.profiles import load_profile
-from sovereign_hq.agent.react import ReActAgent
+from sovereign_hq.agent.react import AgentResult, ReActAgent
 from sovereign_hq.agent.tools import build_tools
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
@@ -18,6 +20,7 @@ from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.protocol.jsonrpc import (
     AGENT_STOPPED,
+    INVALID_STATE,
     LOOP_DETECTED,
     NOT_FOUND,
     STEP_LIMIT,
@@ -41,11 +44,41 @@ class AskParams(BaseModel):
     profile: str = "dispatcher"
 
 
+class DecideParams(BaseModel):
+    approval_id: str = Field(pattern=r"^apv-[0-9a-f]{8}$")
+    decision: Literal["approve", "reject"]
+    reason: str = ""
+    changes: dict[str, str] = Field(default_factory=dict)
+
+
 def build_dispatcher(settings: Settings) -> Dispatcher:
     """Register every JSON-RPC method Sovereign HQ offers."""
     seed = SeedData(settings.data_dir)
-    tools = build_tools(seed)
+    tools = build_tools(seed, settings.state_db)
+    store = ApprovalStore(settings.state_db)
     dispatcher = Dispatcher()
+
+    def make_agent(profile_name: str) -> ReActAgent:
+        try:
+            profile = load_profile(profile_name, settings.profiles_dir)
+        except FileNotFoundError:
+            raise RpcError(NOT_FOUND, "Profile not found", {"profile": profile_name}) from None
+        return ReActAgent(
+            LLM(settings), tools, profile, max_steps=settings.max_steps, approvals=store
+        )
+
+    def outcome(agent: ReActAgent, run: Callable[[], AgentResult]) -> dict[str, Any]:
+        try:
+            result = run()
+        except (AgentStopped, RetryDepthExceeded) as error:
+            raise RpcError(STOP_CODES.get(type(error), AGENT_STOPPED), str(error)) from None
+        return {
+            "status": result.status,
+            "answer": result.answer,
+            "steps": result.steps,
+            "approval_id": result.approval_id,
+            "profile": agent.profile.name,
+        }
 
     def ping(_: NoParams) -> dict[str, Any]:
         return {"pong": True, "version": __version__}
@@ -57,20 +90,38 @@ def build_dispatcher(settings: Settings) -> Dispatcher:
         return row
 
     def agent_ask(params: AskParams) -> dict[str, Any]:
+        agent = make_agent(params.profile)
+        return outcome(agent, lambda: agent.run(params.question))
+
+    def approval_list(_: NoParams) -> list[dict[str, Any]]:
+        return [
+            {
+                "approval_id": item.approval_id,
+                "profile": item.profile,
+                "action": item.action,
+                "action_input": item.action_input,
+                "created_at": item.created_at,
+            }
+            for item in store.pending()
+        ]
+
+    def approval_decide(params: DecideParams) -> dict[str, Any]:
+        approved = params.decision == "approve"
         try:
-            profile = load_profile(params.profile, settings.profiles_dir)
-        except FileNotFoundError:
-            raise RpcError(NOT_FOUND, "Profile not found", {"profile": params.profile}) from None
-        agent = ReActAgent(LLM(settings), tools, profile, max_steps=settings.max_steps)
-        try:
-            result = agent.run(params.question)
-        except (AgentStopped, RetryDepthExceeded) as error:
-            raise RpcError(STOP_CODES.get(type(error), AGENT_STOPPED), str(error)) from None
-        return {"answer": result.answer, "steps": result.steps, "profile": profile.name}
+            approval = store.decide(params.approval_id, approved, params.reason, params.changes)
+        except KeyError:
+            missing = {"approval_id": params.approval_id}
+            raise RpcError(NOT_FOUND, "Approval not found", missing) from None
+        except ValueError as error:
+            raise RpcError(INVALID_STATE, str(error)) from None
+        agent = make_agent(approval.profile)
+        return outcome(agent, lambda: agent.resume(approval))
 
     dispatcher.register("system.ping", NoParams, ping)
     dispatcher.register("shipment.get", ShipmentParams, shipment_get)
     dispatcher.register("agent.ask", AskParams, agent_ask)
+    dispatcher.register("approval.list", NoParams, approval_list)
+    dispatcher.register("approval.decide", DecideParams, approval_decide)
     return dispatcher
 
 

@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     max_steps: int = Field(default=8, ge=1, le=50)
     data_dir: Path = Path("data")
     profiles_dir: Path = Path("agents/profiles")
+    state_db: Path = Path("data/state/hq.sqlite")
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8100, ge=1024, le=65535)
 
