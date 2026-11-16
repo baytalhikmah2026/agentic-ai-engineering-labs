@@ -1,0 +1,22 @@
+# Secrets: these never leave your computer
+.env
+*.pem
+*.key
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Data the agents create while they run
+data/state/
+data/archive/
+reports/
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

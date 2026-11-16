@@ -1,0 +1,14 @@
+name: sovereign-hq
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.16
+    container_name: shq-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+
+volumes:
+  ollama-models:

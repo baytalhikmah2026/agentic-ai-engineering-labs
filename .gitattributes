@@ -1,0 +1,8 @@
+# Store text files with Linux line endings, so the project behaves the same on every computer
+* text=auto eol=lf
+
+# PowerShell scripts keep Windows line endings
+*.ps1 text eol=crlf
+
+# Data files are stored exactly as written
+*.parquet binary

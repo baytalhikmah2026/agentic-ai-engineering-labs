@@ -1,0 +1,33 @@
+"""Settings of Sovereign HQ, read from environment variables and the .env file."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, HttpUrl
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Every setting has a type and a safe default. A wrong value stops the program at start."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="SHQ_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="forbid",
+        frozen=True,
+    )
+
+    ollama_host: HttpUrl = HttpUrl("http://localhost:11434")
+    chat_model: str = Field(default="qwen3.5:4b", min_length=3)
+    embed_model: str = Field(default="qwen3-embedding:0.6b", min_length=3)
+    request_timeout: float = Field(default=120.0, gt=0, le=600)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    data_dir: Path = Path("data")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Load the settings once and reuse them everywhere."""
+    return Settings()
