@@ -6,6 +6,7 @@ from typing import Any
 from ollama import Client
 
 from sovereign_hq.core.settings import Settings
+from sovereign_hq.llm.sampling import PRESETS, SamplingProfile
 
 
 @dataclass(frozen=True)
@@ -20,8 +21,9 @@ class LLMReply:
 class LLM:
     """Sends a conversation to the chat model and returns its reply."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, sampling: SamplingProfile | None = None) -> None:
         self.model = settings.chat_model
+        self.sampling = sampling or PRESETS[settings.sampling]
         self._client = Client(
             host=str(settings.ollama_host).rstrip("/"), timeout=settings.request_timeout
         )
@@ -34,7 +36,7 @@ class LLM:
         options: dict[str, Any] | None = None,
         format: dict[str, Any] | None = None,
     ) -> LLMReply:
-        call_options = dict(options or {})
+        call_options = {**self.sampling.to_options(), **(options or {})}
         if stop:
             call_options["stop"] = stop
         response = self._client.chat(
@@ -42,7 +44,7 @@ class LLM:
             messages=messages,
             think=False,
             format=format,
-            options=call_options or None,
+            options=call_options,
         )
         return LLMReply(
             text=response.message.content or "",

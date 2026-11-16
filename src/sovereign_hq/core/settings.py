@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     embed_model: str = Field(default="qwen3-embedding:0.6b", min_length=3)
     request_timeout: float = Field(default=120.0, gt=0, le=600)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    sampling: Literal["logic", "balanced", "creative"] = "logic"
     data_dir: Path = Path("data")
     profiles_dir: Path = Path("agents/profiles")
 
