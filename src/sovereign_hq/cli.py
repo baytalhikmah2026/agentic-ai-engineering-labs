@@ -29,6 +29,7 @@ from sovereign_hq.core.trace import TraceRecorder, read_trace
 from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.structured import StructuredOutputError
+from sovereign_hq.memory.sessions import SessionStore, ThreadAccessError
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
 approvals_app = typer.Typer(help="Decide on actions that wait for a human.")
@@ -128,8 +129,10 @@ def show_usage(budget: TokenBudget | None) -> None:
     console.print(table)
 
 
-def finish(agent: ReActAgent, recorder: TraceRecorder, run: Callable[[], AgentResult]) -> None:
-    """Run the agent and print its final answer, its stop or its approval request."""
+def finish(
+    agent: ReActAgent, recorder: TraceRecorder, run: Callable[[], AgentResult]
+) -> AgentResult:
+    """Run the agent, print its final answer, stop or approval request, and return the result."""
     try:
         result = run()
     except (AgentStopped, RetryDepthExceeded, BudgetExceeded) as error:
@@ -147,10 +150,11 @@ def finish(agent: ReActAgent, recorder: TraceRecorder, run: Callable[[], AgentRe
             f"         or: sovereign-hq approvals reject {result.approval_id}",
         ]
         console.print(Panel("\n".join(lines), title="Paused for approval", border_style="magenta"))
-        return
+        return result
     console.print(
         Panel(result.answer, title=f"Final answer after {result.steps} step(s)", style="bold")
     )
+    return result
 
 
 @app.command()
@@ -180,6 +184,49 @@ def dispatch(shipment_id: str) -> None:
     agent, recorder = make_agent(settings, "dispatcher")
     console.print(f"[bold]Dispatch mission[/] for {shipment_id}, run {recorder.run_id}")
     finish(agent, recorder, lambda: agent.run(dispatch_mission(shipment_id)))
+
+
+@app.command()
+def chat(
+    question: str,
+    user: Annotated[str, typer.Option("--user", "-u", help="Who is asking, such as anna")],
+    thread: Annotated[
+        str | None, typer.Option("--thread", "-t", help="Continue this thread")
+    ] = None,
+    profile: Annotated[str, typer.Option("--profile", "-p", help="Agent for a new thread")] = (
+        "dispatcher"
+    ),
+) -> None:
+    """Talk to an agent in a conversation thread that remembers earlier messages."""
+    settings = get_settings()
+    sessions = SessionStore(settings.state_db)
+    try:
+        current = sessions.open_thread(user, thread, profile)
+    except (ThreadAccessError, ValueError) as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from None
+    history = sessions.history(current.thread_id, settings.history_tokens)
+    console.print(
+        f"Thread [bold]{current.thread_id}[/] of {user}: "
+        f"{len(history.messages)} earlier message(s) loaded, {history.dropped} left out."
+    )
+    agent, recorder = make_agent(settings, current.profile)
+    result = finish(agent, recorder, lambda: agent.run(question, history=history.messages))
+    if result.status == "done":
+        sessions.append(current.thread_id, "user", question)
+        sessions.append(current.thread_id, "assistant", result.answer)
+    console.print(f'Continue with: sovereign-hq chat "..." -u {user} -t {current.thread_id}')
+
+
+@app.command()
+def threads(user: Annotated[str, typer.Option("--user", "-u", help="User ID")]) -> None:
+    """List the conversation threads of one user."""
+    table = Table(title=f"Threads of {user}")
+    for column in ("Thread", "Agent", "Started (UTC)", "Messages"):
+        table.add_column(column)
+    for item, count in SessionStore(get_settings().state_db).threads(user):
+        table.add_row(item.thread_id, item.profile, item.created_at, str(count))
+    console.print(table)
 
 
 @app.command()

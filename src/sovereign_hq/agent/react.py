@@ -49,9 +49,11 @@ class ReActAgent:
     def system_prompt(self) -> str:
         return build_system_prompt(self.profile, self.tools.values())
 
-    def run(self, question: str) -> AgentResult:
+    def run(self, question: str, history: list[dict[str, str]] | None = None) -> AgentResult:
+        """Answer a question; earlier messages of the conversation come before it."""
         messages = [
             {"role": "system", "content": self.system_prompt()},
+            *(history or []),
             {"role": "user", "content": question},
         ]
         return self._loop(messages, steps_done=0)
