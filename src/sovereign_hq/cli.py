@@ -27,6 +27,7 @@ from sovereign_hq.agent.mission import dispatch_mission
 from sovereign_hq.agent.profiles import list_profiles, load_profile
 from sovereign_hq.agent.react import AgentResult, ReActAgent
 from sovereign_hq.agent.toolbox import build_toolbox, make_retriever
+from sovereign_hq.agent.tools import build_tools
 from sovereign_hq.core.db import open_db
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
@@ -64,6 +65,7 @@ from sovereign_hq.memory.summaries import (
     summarize_thread,
 )
 from sovereign_hq.memory.vectors import ingest, make_store
+from sovereign_hq.orchestration.interleaved import InterleavedPlanner
 from sovereign_hq.orchestration.network import Network, Peer, make_tracker
 from sovereign_hq.orchestration.reflection import ReflectionLoop
 from sovereign_hq.orchestration.supervisor import Supervisor, Worker
@@ -921,6 +923,26 @@ def team_reflect(
         console.print(Panel(result.final.reason, title="Approved", border_style="green"))
     else:
         console.print("[yellow]Patience ran out: no recommendation passed the validator.[/]")
+
+
+PLANNING_TOOLS = ("find_shipment", "list_carriers", "customs_rule")
+
+
+@team_app.command("plan")
+def team_plan(goal: str) -> None:
+    """Plan, act once, observe, re-plan: the plan is rewritten after every tool result."""
+    settings = get_settings()
+    everything = build_tools(SeedData(settings.data_dir), settings.state_db)
+    tools = {name: everything[name] for name in PLANNING_TOOLS}
+    result = InterleavedPlanner(LLM(settings), tools, on_event=show_event).run(goal)
+    table = Table(title=f"{len(result.cycles)} cycle(s), {result.pivots} pivot(s)")
+    for column in ("Cycle", "Plan at that moment", "Action", "Observation"):
+        table.add_column(column)
+    for number, cycle in enumerate(result.cycles, start=1):
+        plan = " > ".join(cycle.plan) + (" (pivot)" if cycle.pivot else "")
+        table.add_row(str(number), plan, cycle.action, cycle.observation[:80])
+    console.print(table)
+    console.print(Panel(result.answer, title="Answer", border_style="green"))
 
 
 @app.command()
