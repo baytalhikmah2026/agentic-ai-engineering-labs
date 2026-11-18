@@ -1,4 +1,12 @@
 {
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "shq-mcp-token",
+      "description": "Sovereign HQ MCP token (SHQ_MCP_TOKEN in .env)",
+      "password": true
+    }
+  ],
   "servers": {
     "sovereign-hq-status": {
       "type": "stdio",
@@ -38,6 +46,13 @@
         "serve",
         "dispatch"
       ]
+    },
+    "sovereign-hq-dispatch-http": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:shq-mcp-token}"
+      }
     }
   }
 }

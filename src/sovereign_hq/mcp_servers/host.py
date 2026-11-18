@@ -6,7 +6,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx2
 from mcp import Client, StdioServerParameters
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
 
 
@@ -78,3 +80,32 @@ def handshake(name: str, mode: str = "auto") -> Handshake:
             )
 
     return asyncio.run(connect())
+
+
+@dataclass(frozen=True)
+class Remote:
+    """What a host sees after connecting to a server over the network."""
+
+    protocol_version: str
+    server_name: str
+    tools: list[str]
+
+
+def connect_remote(url: str, token: str) -> Remote:
+    """Connect over Streamable HTTP with a bearer token and list the server's tools."""
+
+    async def connect() -> Remote:
+        headers = {"Authorization": f"Bearer {token}"}
+        timeout = httpx2.Timeout(30.0, read=300.0)
+        async with httpx2.AsyncClient(headers=headers, timeout=timeout) as http:
+            async with Client(streamable_http_client(url, http_client=http)) as client:
+                listed = await client.list_tools()
+                info = client.server_info
+                return Remote(
+                    protocol_version=client.protocol_version,
+                    server_name=info.name if info else "(not sent)",
+                    tools=[tool.name for tool in listed.tools],
+                )
+
+    return asyncio.run(connect())
+
