@@ -20,6 +20,27 @@ services:
     command: ["redis-server", "--appendonly", "yes"]
     restart: unless-stopped
 
+  chroma:
+    image: chromadb/chroma:1.5.9
+    container_name: shq-chroma
+    ports:
+      - "8000:8000"
+    volumes:
+      - chroma-data:/data
+    restart: unless-stopped
+
+  pinecone:
+    image: ghcr.io/pinecone-io/pinecone-local:v0.7.0
+    container_name: shq-pinecone
+    profiles: ["pinecone"]
+    platform: linux/amd64
+    environment:
+      PORT: "5080"
+      PINECONE_HOST: localhost
+    ports:
+      - "5080-5090:5080-5090"
+
 volumes:
   ollama-models:
   redis-data:
+  chroma-data:

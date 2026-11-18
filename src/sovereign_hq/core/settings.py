@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     recall_ttl_days: int = Field(default=30, ge=1, le=3650)
     archive_dir: Path = Path("data/archive")
     archive_after_days: int = Field(default=7, ge=1, le=3650)
+    docs_dir: Path = Path("data/seed/docs")
+    chunk_size: int = Field(default=600, ge=100, le=4000)
+    chunk_overlap: int = Field(default=80, ge=0, le=1000)
+    vector_store: Literal["chroma", "pinecone"] = "chroma"
+    chroma_url: str = "http://localhost:8000"
+    pinecone_url: str = "http://localhost:5080"
 
 
 @lru_cache
