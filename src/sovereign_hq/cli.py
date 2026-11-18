@@ -66,6 +66,7 @@ from sovereign_hq.memory.summaries import (
 from sovereign_hq.memory.vectors import ingest, make_store
 from sovereign_hq.orchestration.network import Network, Peer, make_tracker
 from sovereign_hq.orchestration.supervisor import Supervisor, Worker
+from sovereign_hq.orchestration.triad import Triad
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
 approvals_app = typer.Typer(help="Decide on actions that wait for a human.")
@@ -861,6 +862,29 @@ def team_network(
         for fact_key, fact in sorted(peer.knowledge.items()):
             known.add_row(peer.name, fact_key, str(fact.version), fact.origin)
     console.print(known)
+
+
+@team_app.command("triad")
+def team_triad(shipment_id: str) -> None:
+    """Planner, builder and reviewer write a night-shift handover note for one shipment."""
+    settings = get_settings()
+    seed = SeedData(settings.data_dir)
+    shipment = seed.shipments.get(shipment_id.strip().upper())
+    if shipment is None:
+        console.print(f"[red]No shipment with ID {shipment_id}.[/]")
+        raise typer.Exit(code=1)
+    country = shipment["destination"].split()[-1]
+    facts = {"shipment": shipment, "customs_rule": seed.customs_rules.get(country)}
+    request = (
+        f"Write a handover note for the night shift about {shipment['shipment_id']}: "
+        "what it is, where it stands, and what must happen next."
+    )
+    result = Triad(LLM(settings), on_event=show_event).run(request, facts, shipment["shipment_id"])
+    for line in result.history:
+        console.print(f"- {line}")
+    colour, title = ("green", "Approved note") if result.passed else ("yellow", "Last draft")
+    heading = f"{title} after {result.cycles} cycle(s)"
+    console.print(Panel(result.note, title=heading, border_style=colour))
 
 
 @app.command()
