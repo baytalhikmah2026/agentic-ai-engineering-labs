@@ -35,7 +35,7 @@ from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.mcp_servers import SERVERS, load_server
-from sovereign_hq.mcp_servers.host import get_prompt_messages, parse_pairs
+from sovereign_hq.mcp_servers.host import get_prompt_messages, handshake, parse_pairs
 from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
 from sovereign_hq.memory.blackboard import Blackboard, Note
 from sovereign_hq.memory.chunking import load_chunks
@@ -657,6 +657,27 @@ def mcp_prompt(
     if run:
         reply = LLM(settings).chat(messages)
         console.print(Panel(reply.text, title="model", border_style="yellow"))
+
+
+@mcp_app.command("handshake")
+def mcp_handshake(
+    name: str,
+    mode: Annotated[str, typer.Option(help="auto, legacy or 2026-07-28")] = "auto",
+) -> None:
+    """Connect to one of our servers over stdio and show what both sides agreed on."""
+    if name not in SERVERS:
+        console.print(f"[red]No MCP server called {name}.[/]")
+        raise typer.Exit(code=2)
+    result = handshake(name, mode)
+    table = Table(title=f"Handshake with {name} (mode {result.mode})")
+    table.add_column("Item")
+    table.add_column("Value")
+    table.add_row("Protocol version", result.protocol_version)
+    table.add_row("Server", f"{result.server_name} {result.server_version}")
+    table.add_row("Title", result.server_title)
+    table.add_row("Capabilities", ", ".join(result.capabilities))
+    table.add_row("Instructions", result.instructions)
+    console.print(table)
 
 
 @app.command()

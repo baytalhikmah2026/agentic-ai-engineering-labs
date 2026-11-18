@@ -10,6 +10,7 @@ from mcp.server.mcpserver.exceptions import ResourceNotFoundError
 from sovereign_hq import __version__
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings
+from sovereign_hq.mcp_servers import PROJECT_URL
 
 # The only tables and columns a host may see. Conversations and memory stay private.
 PUBLIC_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -37,7 +38,10 @@ def build_server(settings: Settings) -> MCPServer:
     """An MCP server named sovereign-hq-records that only reads."""
     server = MCPServer(
         "sovereign-hq-records",
+        title="Sovereign HQ Records",
+        description="Bookings and approvals of Caravan Logistics, read-only.",
         version=__version__,
+        website_url=PROJECT_URL,
         instructions="Caravan Logistics records: bookings and approvals. Read-only.",
     )
     seed = SeedData(settings.data_dir)

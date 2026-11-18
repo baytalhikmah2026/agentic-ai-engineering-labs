@@ -1,8 +1,12 @@
-"""Our own small MCP host: fetch a prompt from one of our servers as chat messages."""
+"""Our own small MCP host: fetch prompts, and connect to our servers like any other host."""
 
 import asyncio
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
 
-from mcp import Client
+from mcp import Client, StdioServerParameters
 from mcp.server import MCPServer
 
 
@@ -31,3 +35,46 @@ def get_prompt_messages(
         ]
 
     return asyncio.run(fetch())
+
+
+def stdio_params(name: str) -> StdioServerParameters:
+    """How to start one of our servers as a separate program that talks over stdio."""
+    return StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "sovereign_hq", "mcp", "serve", name],
+        env=dict(os.environ),
+        cwd=Path.cwd(),
+    )
+
+
+@dataclass(frozen=True)
+class Handshake:
+    """What a host learns in the first moments of a connection."""
+
+    mode: str
+    protocol_version: str
+    server_name: str
+    server_title: str
+    server_version: str
+    capabilities: list[str]
+    instructions: str
+
+
+def handshake(name: str, mode: str = "auto") -> Handshake:
+    """Connect to one of our servers over stdio and report what was negotiated."""
+
+    async def connect() -> Handshake:
+        async with Client(stdio_params(name), mode=mode) as client:
+            info = client.server_info
+            offered = client.server_capabilities.model_dump(exclude_none=True)
+            return Handshake(
+                mode=mode,
+                protocol_version=client.protocol_version,
+                server_name=info.name if info else "(not sent)",
+                server_title=(info.title or "") if info else "",
+                server_version=info.version if info else "",
+                capabilities=sorted(offered),
+                instructions=client.instructions or "",
+            )
+
+    return asyncio.run(connect())

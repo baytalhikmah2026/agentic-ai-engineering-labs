@@ -6,6 +6,9 @@ from mcp.server import MCPServer
 
 from sovereign_hq.core.settings import Settings
 
+# Where hosts can learn more about our servers (sent in the handshake).
+PROJECT_URL = "https://github.com/baytalhikmah2026/agentic-ai-engineering-labs"
+
 # Server name -> module that has a build_server(settings) function.
 SERVERS: dict[str, str] = {
     "status": "sovereign_hq.mcp_servers.status",
