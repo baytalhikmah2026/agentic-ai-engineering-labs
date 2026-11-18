@@ -44,6 +44,16 @@ CREATE TABLE IF NOT EXISTS core_memory (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, block)
 );
+CREATE TABLE IF NOT EXISTS summaries (
+    summary_id TEXT PRIMARY KEY,
+    thread_id  TEXT NOT NULL REFERENCES threads (thread_id),
+    version    INTEGER NOT NULL,
+    upto_seq   INTEGER NOT NULL,
+    text       TEXT NOT NULL,
+    facts      TEXT NOT NULL,
+    drift      REAL NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
