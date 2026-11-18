@@ -36,6 +36,7 @@ from sovereign_hq.core.trace import TraceRecorder, read_trace
 from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
+from sovereign_hq.llm.sampling import PRESETS
 from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.mcp_servers import SERVERS, load_server
 from sovereign_hq.mcp_servers.aggregator import Aggregator
@@ -65,6 +66,7 @@ from sovereign_hq.memory.summaries import (
     summarize_thread,
 )
 from sovereign_hq.memory.vectors import ingest, make_store
+from sovereign_hq.orchestration.ensemble import Ensemble, Voter
 from sovereign_hq.orchestration.interleaved import InterleavedPlanner
 from sovereign_hq.orchestration.network import Network, Peer, make_tracker
 from sovereign_hq.orchestration.reflection import ReflectionLoop
@@ -992,6 +994,45 @@ def team_route(
         f"Cost units: {actual:.2f} instead of {all_main:.2f} with the main model only "
         f"({saving:.0f}% saved)."
     )
+
+
+@team_app.command("vote")
+def team_vote(shipment_id: str) -> None:
+    """Four differently tuned voters choose a carrier; majority, weighted vote and quorum."""
+    settings = get_settings()
+    seed = SeedData(settings.data_dir)
+    shipment = seed.shipments.get(shipment_id.strip().upper())
+    if shipment is None:
+        console.print(f"[red]No shipment with ID {shipment_id}.[/]")
+        raise typer.Exit(code=1)
+    cold = shipment["temperature_controlled"] == "true"
+    carriers = [
+        c for c in seed.carriers.values() if c["temperature_controlled"] == "true" or not cold
+    ]
+    small = settings.model_copy(update={"chat_model": settings.small_model})
+    voters = [
+        Voter("reliability", LLM(settings, PRESETS["logic"]), "On-time record matters most."),
+        Voter("cost", LLM(settings, PRESETS["balanced"]), "A low price matters most."),
+        Voter("safety", LLM(small, PRESETS["logic"]), "Cargo safety matters most.", 0.5),
+        Voter("generalist", LLM(settings, PRESETS["creative"]), "Weigh everything."),
+    ]
+    question = f"Which carrier should take {shipment['shipment_id']}?"
+    facts = {"shipment": shipment, "carriers": carriers}
+    decision = Ensemble(voters).decide(question, facts, {c["carrier_id"] for c in carriers})
+    table = Table(title="Ballots")
+    for column in ("Voter", "Choice", "Confidence", "Reason"):
+        table.add_column(column)
+    for name, ballot in decision.ballots.items():
+        table.add_row(name, ballot.choice, f"{ballot.confidence:.2f}", ballot.reason)
+    for name, problem in decision.spoiled.items():
+        table.add_row(name, "[red]spoiled[/]", "-", problem)
+    console.print(table)
+    console.print(f"Majority: {decision.majority or 'tie'}")
+    console.print(f"Weighted: {decision.weighted} with {decision.weighted_share:.0%} of the weight")
+    if decision.quorum_reached:
+        console.print(f"[green]Quorum reached: {decision.weighted}.[/]")
+    else:
+        console.print("[yellow]No quorum: a human should decide.[/]")
 
 
 @app.command()
