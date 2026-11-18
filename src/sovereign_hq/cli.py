@@ -3,6 +3,7 @@
 import asyncio
 import json
 import platform
+import random
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -63,6 +64,7 @@ from sovereign_hq.memory.summaries import (
     summarize_thread,
 )
 from sovereign_hq.memory.vectors import ingest, make_store
+from sovereign_hq.orchestration.network import Network, Peer, make_tracker
 from sovereign_hq.orchestration.supervisor import Supervisor, Worker
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
@@ -818,6 +820,47 @@ def team_supervise(
         table.add_row(handoff.worker, handoff.task, str(handoff.attempts), str(handoff.accepted))
     console.print(table)
     console.print(Panel(result.answer, title="Supervisor's answer", border_style="green"))
+
+
+DISPATCH_SKILLS = ["carrier", "book", "price", "quote"]
+CUSTOMS_SKILLS = ["customs", "document", "papers", "permit"]
+TRACKER_SKILLS = ["where", "status", "eta", "arrive"]
+
+
+@team_app.command("network")
+def team_network(
+    task: str,
+    key: Annotated[str, typer.Option(help="Name for what the team learns")] = "task",
+    user: Annotated[str, typer.Option("--user", "-u", help="User ID")] = "ops",
+) -> None:
+    """No boss: peers bid for the task, hand parts to each other, then gossip what they learned."""
+    settings = get_settings()
+    shipments = SeedData(settings.data_dir).shipments
+    peers = [
+        Peer("dispatcher", DISPATCH_SKILLS, make_worker(settings, "dispatcher", user)),
+        Peer("customs_clerk", CUSTOMS_SKILLS, make_worker(settings, "customs_clerk", user)),
+        Peer("tracker", TRACKER_SKILLS, make_tracker(shipments)),
+    ]
+    network = Network(peers, on_event=show_event)
+    try:
+        steps = network.submit(task, key)
+    except RuntimeError as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from None
+    trail = Table(title="Who did what")
+    for column in ("Step", "Peer", "Task", "Answer"):
+        trail.add_column(column)
+    for number, step in enumerate(steps, start=1):
+        trail.add_row(str(number), step.peer, step.task, step.answer)
+    console.print(trail)
+    rounds = network.gossip(random.Random(42))
+    known = Table(title=f"What every peer knows after {rounds} gossip round(s)")
+    for column in ("Peer", "Fact", "Version", "Learned from"):
+        known.add_column(column)
+    for peer in network.peers.values():
+        for fact_key, fact in sorted(peer.knowledge.items()):
+            known.add_row(peer.name, fact_key, str(fact.version), fact.origin)
+    console.print(known)
 
 
 @app.command()
