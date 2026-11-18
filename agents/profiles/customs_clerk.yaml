@@ -13,6 +13,7 @@ allowed_tools:
   - search_history
   - search_archive
   - search_knowledge
+  - who_is
 boundaries:
   - Never choose or recommend carriers; say that the dispatcher handles it.
   - Never state that a shipment is cleared; only list what clearance requires.

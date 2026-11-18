@@ -36,6 +36,7 @@ from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
 from sovereign_hq.memory.chunking import load_chunks
 from sovereign_hq.memory.core import CoreMemory
+from sovereign_hq.memory.graph import KnowledgeGraph, build_graph
 from sovereign_hq.memory.recall import RecallMemory
 from sovereign_hq.memory.sessions import SessionStore, ThreadAccessError
 from sovereign_hq.memory.vectors import ingest, make_store
@@ -386,6 +387,36 @@ def memory_retrieve(question: str) -> None:
             item.hit.text.split("\n", 1)[-1][:100],
         )
     console.print(table)
+
+
+@memory_app.command("graph-build")
+def memory_graph_build() -> None:
+    """Build the knowledge graph from the records, known names and the team notes."""
+    settings = get_settings()
+    seed_dir = settings.data_dir / "seed"
+    entities = json.loads((seed_dir / "entities.json").read_text(encoding="utf-8"))
+    notes = (seed_dir / "team_notes.md").read_text(encoding="utf-8")
+    with console.status("Reading the team notes..."):
+        graph, extracted = build_graph(
+            settings.graph_path, SeedData(settings.data_dir), entities, notes, LLM(settings)
+        )
+    console.print(
+        f"Knowledge graph: {graph.graph.number_of_nodes()} entities, "
+        f"{graph.graph.number_of_edges()} facts ({extracted} read from the team notes)."
+    )
+
+
+@memory_app.command("who")
+def memory_who(name: str) -> None:
+    """Resolve a name to one entity and show its facts and second-degree connections."""
+    graph = KnowledgeGraph(get_settings().graph_path)
+    node = graph.resolve(name)
+    if node is None:
+        console.print(f"[red]{name!r} is not in the knowledge graph.[/]")
+        raise typer.Exit(code=1)
+    console.print(f"[bold]{name!r}[/] → {graph.name(node)} ({node})")
+    console.print(Panel("\n".join(graph.facts_about(node)), title="Facts"))
+    console.print(Panel("\n".join(graph.second_degree(node)), title="Second-degree connections"))
 
 
 @app.command()

@@ -14,6 +14,7 @@ allowed_tools:
   - search_history
   - search_archive
   - search_knowledge
+  - who_is
 boundaries:
   - Never give customs or legal advice; say that the customs clerk handles it.
   - Never promise a delivery date that is not in the records.

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "company:caravan_logistics",
+    "name": "Caravan Logistics",
+    "type": "company",
+    "aliases": ["Caravan", "Caravan Logistics", "our company"]
+  },
+  {
+    "id": "person:alice_smith",
+    "name": "Alice Smith",
+    "type": "person",
+    "aliases": ["Alice", "Alice Smith", "our CTO", "the CTO", "chief technology officer"]
+  },
+  {
+    "id": "person:leila_haddad",
+    "name": "Leila Haddad",
+    "type": "person",
+    "aliases": ["Leila", "Leila Haddad", "our COO", "the COO", "chief operating officer"]
+  },
+  {
+    "id": "person:anna_berg",
+    "name": "Anna Berg",
+    "type": "person",
+    "aliases": ["Anna", "Anna Berg", "Ms Berg"]
+  },
+  {
+    "id": "person:bilal_kaya",
+    "name": "Bilal Kaya",
+    "type": "person",
+    "aliases": ["Bilal", "Bilal Kaya", "Mr Kaya"]
+  },
+  {
+    "id": "company:nordwind_pharma",
+    "name": "Nordwind Pharma",
+    "type": "company",
+    "aliases": ["Nordwind", "Nordwind Pharma"]
+  }
+]
