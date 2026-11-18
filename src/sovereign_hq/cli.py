@@ -35,6 +35,7 @@ from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
 from sovereign_hq.memory.chunking import load_chunks
+from sovereign_hq.memory.compress import make_compressor
 from sovereign_hq.memory.core import CoreMemory
 from sovereign_hq.memory.graph import KnowledgeGraph, build_graph
 from sovereign_hq.memory.recall import RecallMemory
@@ -126,6 +127,7 @@ def make_agent(
         on_event=on_event,
         approvals=ApprovalStore(settings.state_db),
         memory=CoreMemory(settings.state_db, user).render,
+        compress=make_compressor(settings.compress_over, settings.compress_ratio),
     )
     return agent, recorder
 

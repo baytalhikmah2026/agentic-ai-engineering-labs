@@ -35,6 +35,7 @@ class ReActAgent:
         on_event: Callable[[str, str], None] | None = None,
         approvals: ApprovalStore | None = None,
         memory: Callable[[], str] | None = None,
+        compress: Callable[[str, str], str] | None = None,
     ) -> None:
         unknown = [name for name in profile.allowed_tools if name not in tools]
         if unknown:
@@ -47,6 +48,7 @@ class ReActAgent:
         self.on_event = on_event or (lambda kind, text: None)
         self.approvals = approvals
         self.memory = memory
+        self.compress = compress
 
     def system_prompt(self) -> str:
         """Fixed instructions first, then the current core memory (read fresh every time)."""
@@ -82,6 +84,14 @@ class ReActAgent:
         steps = StepGuard(self.max_steps)
         steps.count = steps_done
         loops = LoopGuard()
+        goal = next(
+            (
+                m["content"]
+                for m in reversed(messages)
+                if m["role"] == "user" and not m["content"].startswith("Observation:")
+            ),
+            "",
+        )
         while True:
             step_number = steps.tick()
             if self.memory is not None:
@@ -104,6 +114,8 @@ class ReActAgent:
             if warning is None and self.needs_approval(action):
                 return self.freeze(action, step.action_input, messages, step_number)
             observation = warning or self.act(action, step.action_input)
+            if self.compress is not None:
+                observation = self.compress(observation, goal)
             if self.llm.budget is not None:
                 observation = f"{observation}\n{self.llm.budget.status_line()}"
             self.on_event("observation", observation)

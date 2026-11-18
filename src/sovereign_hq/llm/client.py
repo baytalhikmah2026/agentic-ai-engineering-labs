@@ -17,11 +17,13 @@ TRANSIENT_ERRORS = (ConnectionError, httpx.TimeoutException)
 
 @dataclass(frozen=True)
 class LLMReply:
-    """The model's text plus how many tokens it read and wrote."""
+    """The model's text, the tokens counted for it, and how much prompt work was really done."""
 
     text: str
     prompt_tokens: int
     completion_tokens: int
+    evaluated_prompt_tokens: int = 0
+    prompt_ms: float = 0.0
 
 
 class LLM:
@@ -65,6 +67,8 @@ class LLM:
             text=response.message.content or "",
             prompt_tokens=max(response.prompt_eval_count or 0, estimate_tokens(messages)),
             completion_tokens=response.eval_count or 0,
+            evaluated_prompt_tokens=response.prompt_eval_count or 0,
+            prompt_ms=(response.prompt_eval_duration or 0) / 1_000_000,
         )
         if self.budget is not None:
             self.budget.record(reply.prompt_tokens, reply.completion_tokens)
