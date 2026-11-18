@@ -69,6 +69,7 @@ from sovereign_hq.memory.vectors import ingest, make_store
 from sovereign_hq.orchestration.ensemble import Ensemble, Voter
 from sovereign_hq.orchestration.interleaved import InterleavedPlanner
 from sovereign_hq.orchestration.network import Network, Peer, make_tracker
+from sovereign_hq.orchestration.prefix import measure_swarm
 from sovereign_hq.orchestration.reflection import ReflectionLoop
 from sovereign_hq.orchestration.router import Router
 from sovereign_hq.orchestration.supervisor import Supervisor, Worker
@@ -1033,6 +1034,41 @@ def team_vote(shipment_id: str) -> None:
         console.print(f"[green]Quorum reached: {decision.weighted}.[/]")
     else:
         console.print("[yellow]No quorum: a human should decide.[/]")
+
+
+SWARM_ROLES = [
+    "Dana, dispatcher: choose carriers.",
+    "Omar, customs clerk: list documents.",
+    "Lina, tracker: report positions.",
+    "Sam, finance: check costs.",
+]
+
+
+@team_app.command("cache")
+def team_cache(shipment_id: str = "SHP-1003") -> None:
+    """Measure how much prompt work Ollama reuses when swarm prompts share their start."""
+    settings = get_settings()
+    seed = SeedData(settings.data_dir)
+    shipment = seed.shipments.get(shipment_id.strip().upper())
+    if shipment is None:
+        console.print(f"[red]No shipment with ID {shipment_id}.[/]")
+        raise typer.Exit(code=1)
+    facts = {"shipment": shipment, "carriers": list(seed.carriers.values())}
+    llm = LLM(settings)
+    table = Table(title="Prompt work per swarm member")
+    for column in ("Layout", "Member", "Prompt tokens", "Processed", "Reused", "Prompt ms"):
+        table.add_column(column)
+    for layout in ("role-first", "shared-first"):
+        for stat in measure_swarm(llm, layout, SWARM_ROLES, facts):
+            table.add_row(
+                layout,
+                stat.role.split(",")[0],
+                str(stat.prompt_tokens),
+                str(stat.processed_tokens),
+                f"{stat.reused_pct:.0f}%",
+                f"{stat.prompt_ms:.0f}",
+            )
+    console.print(table)
 
 
 @app.command()
