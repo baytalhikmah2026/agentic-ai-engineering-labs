@@ -31,11 +31,14 @@ from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.core.trace import TraceRecorder, read_trace
 from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
+from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
+from sovereign_hq.memory.chunking import load_chunks
 from sovereign_hq.memory.core import CoreMemory
 from sovereign_hq.memory.recall import RecallMemory
 from sovereign_hq.memory.sessions import SessionStore, ThreadAccessError
+from sovereign_hq.memory.vectors import ingest, make_store
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
 approvals_app = typer.Typer(help="Decide on actions that wait for a human.")
@@ -317,6 +320,45 @@ def memory_search_archive(
         day = datetime.fromtimestamp(hit["ts"], UTC).date().isoformat()
         table.add_row(
             day, hit["thread_id"], str(hit["seq"]), hit["role"], str(hit["hits"]), hit["content"]
+        )
+    console.print(table)
+
+
+@memory_app.command("ingest")
+def memory_ingest(
+    store: Annotated[str | None, typer.Option(help="chroma or pinecone")] = None,
+) -> None:
+    """Chunk the company documents, embed them and save them in a vector database."""
+    settings = get_settings()
+    chunks = load_chunks(settings.docs_dir, settings.chunk_size, settings.chunk_overlap)
+    target = make_store(settings, store)
+    count = ingest(chunks, Embedder(settings), target)
+    sources = len({chunk.metadata["source"] for chunk in chunks})
+    console.print(f"Stored {count} chunks from {sources} documents in {target.name}.")
+
+
+@memory_app.command("ask-docs")
+def memory_ask_docs(
+    question: str,
+    store: Annotated[str | None, typer.Option(help="chroma or pinecone")] = None,
+    customer: Annotated[str | None, typer.Option(help="Only notes about this customer")] = None,
+    sentiment: Annotated[str | None, typer.Option(help="positive, negative or neutral")] = None,
+    k: Annotated[int, typer.Option(min=1, max=20, help="How many chunks to show")] = 4,
+) -> None:
+    """Find the document chunks closest in meaning to a question."""
+    settings = get_settings()
+    filters = (("customer", customer), ("sentiment", sentiment))
+    where = {key: value for key, value in filters if value}
+    vector = Embedder(settings).embed_query(question)
+    hits = make_store(settings, store).query(vector, k, where)
+    table = Table(title=f"Closest chunks: {question}")
+    for column in ("Similarity", "Source", "Section", "Sentiment", "Text"):
+        table.add_column(column)
+    for hit in hits:
+        text = hit.text.split("\n", 1)[-1][:110]
+        meta = hit.metadata
+        table.add_row(
+            f"{hit.similarity:.3f}", meta["source"], meta["section"], meta["sentiment"], text
         )
     console.print(table)
 

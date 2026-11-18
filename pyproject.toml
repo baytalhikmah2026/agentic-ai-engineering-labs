@@ -5,10 +5,12 @@ description = "Caravan Logistics' sovereign digital headquarters of AI agents"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "chromadb-client==1.5.9",
     "duckdb==2.0.0",
     "fastapi==0.163.0",
     "httpx==0.28.1",
     "ollama==0.6.3",
+    "pinecone==10.3.0",
     "pydantic==2.14.3",
     "pydantic-settings==2.16.3",
     "pyyaml==6.0.3",
