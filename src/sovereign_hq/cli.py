@@ -23,7 +23,7 @@ from sovereign_hq.agent.guards import AgentStopped
 from sovereign_hq.agent.mission import dispatch_mission
 from sovereign_hq.agent.profiles import list_profiles, load_profile
 from sovereign_hq.agent.react import AgentResult, ReActAgent
-from sovereign_hq.agent.toolbox import build_toolbox
+from sovereign_hq.agent.toolbox import build_toolbox, make_retriever
 from sovereign_hq.core.db import open_db
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
@@ -359,6 +359,31 @@ def memory_ask_docs(
         meta = hit.metadata
         table.add_row(
             f"{hit.similarity:.3f}", meta["source"], meta["section"], meta["sentiment"], text
+        )
+    console.print(table)
+
+
+@memory_app.command("retrieve")
+def memory_retrieve(question: str) -> None:
+    """Run the full retrieval with its quality bar and show what passed and what was dropped."""
+    result = make_retriever(get_settings()).retrieve(question)
+    console.print(
+        f"{result.candidates} candidates, {result.dropped_by_similarity} below the similarity "
+        f"threshold, {result.dropped_by_rerank} dropped by the reranker."
+    )
+    if not result.hits:
+        console.print("[yellow]Nothing is relevant enough. The agent will say it doesn't know.[/]")
+        return
+    table = Table(title=f"Passages for: {question}")
+    for column in ("Rerank score", "Similarity", "Source / section", "Text"):
+        table.add_column(column)
+    for item in result.hits:
+        meta = item.hit.metadata
+        table.add_row(
+            f"{item.rerank_score:.2f}",
+            f"{item.hit.similarity:.3f}",
+            f"{meta['source']} / {meta['section']}",
+            item.hit.text.split("\n", 1)[-1][:100],
         )
     console.print(table)
 

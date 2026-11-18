@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     vector_store: Literal["chroma", "pinecone"] = "chroma"
     chroma_url: str = "http://localhost:8000"
     pinecone_url: str = "http://localhost:5080"
+    min_similarity: float = Field(default=0.5, ge=0, le=1)
+    min_rerank_score: float = Field(default=0.0, ge=-20, le=20)
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    models_dir: Path = Path("data/models")
 
 
 @lru_cache
