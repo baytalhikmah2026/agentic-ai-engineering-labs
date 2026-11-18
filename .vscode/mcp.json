@@ -12,6 +12,19 @@
         "serve",
         "status"
       ]
+    },
+    "sovereign-hq-records": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "--directory",
+        "${workspaceFolder}",
+        "run",
+        "sovereign-hq",
+        "mcp",
+        "serve",
+        "records"
+      ]
     }
   }
 }
