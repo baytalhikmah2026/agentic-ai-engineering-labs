@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     mcp_token: SecretStr = SecretStr("")
     kube_context: str = "kind-sovereign-hq"
     kube_namespace: str = "sovereign-hq"
+    validator_model: str = Field(default="qwen3.5:2b", min_length=3)
 
 
 @lru_cache
