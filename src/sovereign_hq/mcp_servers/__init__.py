@@ -9,6 +9,7 @@ from sovereign_hq.core.settings import Settings
 # Server name -> module that has a build_server(settings) function.
 SERVERS: dict[str, str] = {
     "status": "sovereign_hq.mcp_servers.status",
+    "records": "sovereign_hq.mcp_servers.records",
 }
 
 
