@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     mcp_host: str = "127.0.0.1"
     mcp_port: int = Field(default=8765, ge=1024, le=65535)
     mcp_token: SecretStr = SecretStr("")
+    kube_context: str = "kind-sovereign-hq"
+    kube_namespace: str = "sovereign-hq"
 
 
 @lru_cache
