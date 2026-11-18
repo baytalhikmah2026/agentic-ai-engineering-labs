@@ -35,7 +35,13 @@ from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.mcp_servers import SERVERS, load_server
-from sovereign_hq.mcp_servers.host import get_prompt_messages, handshake, parse_pairs
+from sovereign_hq.mcp_servers.host import (
+    connect_remote,
+    get_prompt_messages,
+    handshake,
+    parse_pairs,
+)
+from sovereign_hq.mcp_servers.http import MCP_PATH, serve_http
 from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
 from sovereign_hq.memory.blackboard import Blackboard, Note
 from sovereign_hq.memory.chunking import load_chunks
@@ -625,14 +631,47 @@ def mcp_servers() -> None:
 
 
 @mcp_app.command("serve")
-def mcp_serve(name: str) -> None:
-    """Run one MCP server over stdio for a host (nothing else may print to the screen)."""
+def mcp_serve(
+    name: str,
+    transport: Annotated[str, typer.Option(help="stdio (local) or http (network)")] = "stdio",
+) -> None:
+    """Run one MCP server for a host: over stdio (the default) or Streamable HTTP."""
+    settings = get_settings()
     try:
-        server = load_server(name, get_settings())
+        server = load_server(name, settings)
     except KeyError as error:
         error_console.print(f"[red]{error.args[0]}[/]")
         raise typer.Exit(code=2) from None
-    server.run("stdio")
+    if transport == "stdio":
+        server.run("stdio")  # nothing else may print to the screen in this mode
+        return
+    if transport != "http":
+        error_console.print("[red]--transport must be stdio or http.[/]")
+        raise typer.Exit(code=2)
+    url = f"http://{settings.mcp_host}:{settings.mcp_port}{MCP_PATH}"
+    console.print(f"Serving {server.name} at {url} (bearer token required). Ctrl+C stops.")
+    try:
+        token = settings.mcp_token.get_secret_value()
+        serve_http(server, token, settings.mcp_host, settings.mcp_port)
+    except ValueError as error:
+        error_console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from None
+
+
+@mcp_app.command("remote")
+def mcp_remote(
+    url: str,
+    token: Annotated[str | None, typer.Option(help="Bearer token (default: SHQ_MCP_TOKEN)")] = None,
+) -> None:
+    """Connect to an MCP server over Streamable HTTP and list its tools."""
+    secret = token if token is not None else get_settings().mcp_token.get_secret_value()
+    try:
+        remote = connect_remote(url, secret)
+    except Exception:  # the network, the server or the token: say so plainly
+        console.print(f"[red]Could not connect to {url}. Check the address and the token.[/]")
+        raise typer.Exit(code=1) from None
+    console.print(f"Connected to [bold]{remote.server_name}[/], protocol {remote.protocol_version}")
+    console.print(f"Tools: {', '.join(remote.tools) or '(none)'}")
 
 
 @mcp_app.command("prompt")

@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, HttpUrl
+from pydantic import Field, HttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     models_dir: Path = Path("data/models")
     graph_path: Path = Path("data/state/graph.json")
+    mcp_host: str = "127.0.0.1"
+    mcp_port: int = Field(default=8765, ge=1024, le=65535)
+    mcp_token: SecretStr = SecretStr("")
 
 
 @lru_cache
