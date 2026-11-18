@@ -65,6 +65,7 @@ from sovereign_hq.memory.summaries import (
 )
 from sovereign_hq.memory.vectors import ingest, make_store
 from sovereign_hq.orchestration.network import Network, Peer, make_tracker
+from sovereign_hq.orchestration.reflection import ReflectionLoop
 from sovereign_hq.orchestration.supervisor import Supervisor, Worker
 from sovereign_hq.orchestration.triad import Triad
 
@@ -885,6 +886,41 @@ def team_triad(shipment_id: str) -> None:
     colour, title = ("green", "Approved note") if result.passed else ("yellow", "Last draft")
     heading = f"{title} after {result.cycles} cycle(s)"
     console.print(Panel(result.note, title=heading, border_style=colour))
+
+
+@team_app.command("reflect")
+def team_reflect(
+    shipment_id: str,
+    judge: Annotated[bool, typer.Option(help="Ask the second model too")] = True,
+) -> None:
+    """Recommend a carrier with self-critique, gated by rules and a second model."""
+    settings = get_settings()
+    seed = SeedData(settings.data_dir)
+    shipment_id = shipment_id.strip().upper()
+    if shipment_id not in seed.shipments:
+        console.print(f"[red]No shipment with ID {shipment_id}.[/]")
+        raise typer.Exit(code=1)
+    judge_llm = LLM(settings.model_copy(update={"chat_model": settings.validator_model}))
+    loop = ReflectionLoop(LLM(settings), judge_llm if judge else None, seed, on_event=show_event)
+    result = loop.run(shipment_id)
+    table = Table(title="Attempts")
+    for column in ("Try", "Carrier", "Total EUR", "Self-critique", "Validator", "Passed"):
+        table.add_column(column)
+    for attempt in result.attempts:
+        problems = attempt.rule_problems + attempt.judge_reasons
+        table.add_row(
+            str(attempt.number),
+            attempt.recommendation.carrier_id,
+            f"{attempt.recommendation.total_eur:.2f}",
+            "; ".join(attempt.self_critique) or "-",
+            "; ".join(problems) or "ok",
+            str(attempt.passed),
+        )
+    console.print(table)
+    if result.passed and result.final is not None:
+        console.print(Panel(result.final.reason, title="Approved", border_style="green"))
+    else:
+        console.print("[yellow]Patience ran out: no recommendation passed the validator.[/]")
 
 
 @app.command()
