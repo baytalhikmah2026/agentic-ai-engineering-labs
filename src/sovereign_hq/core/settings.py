@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     api_port: int = Field(default=8100, ge=1024, le=65535)
     redis_url: str = "redis://localhost:6379/0"
     recall_ttl_days: int = Field(default=30, ge=1, le=3650)
+    archive_dir: Path = Path("data/archive")
+    archive_after_days: int = Field(default=7, ge=1, le=3650)
 
 
 @lru_cache

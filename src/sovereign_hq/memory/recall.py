@@ -4,6 +4,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 import redis
 from pydantic import BaseModel, Field
@@ -113,6 +114,31 @@ class RecallMemory:
             for doc in found.docs
         ]
 
+    def older_than(self, cutoff: float, limit: int = 1000) -> list[tuple[str, dict[str, Any]]]:
+        """Messages of all users written before cutoff, with their Redis keys."""
+        self.ensure_index()
+        query = Query(f"@ts:[-inf ({cutoff}]").paging(0, limit)
+        found = self.client.ft(INDEX).search(query)
+        return [
+            (
+                doc.id,
+                {
+                    "user_id": doc.user_id,
+                    "thread_id": doc.thread_id,
+                    "seq": int(doc.seq),
+                    "role": doc.role,
+                    "content": doc.content,
+                    "ts": float(doc.ts),
+                },
+            )
+            for doc in found.docs
+        ]
+
+    def delete(self, keys: list[str]) -> None:
+        """Remove messages from Redis (after they were archived)."""
+        if keys:
+            self.client.delete(*keys)
+
 
 class HistorySearchArgs(BaseModel):
     query: str = Field(min_length=3, description="words to look for, such as SHP-1003 vaccines")
@@ -134,7 +160,7 @@ def build_recall_tools(recall: RecallMemory, user_id: str) -> dict[str, Tool]:
 
     tool = Tool(
         "search_history",
-        "Search what this user and the agents said in earlier conversations.",
+        "Search what this user and the agents said in recent conversations (last week).",
         HistorySearchArgs,
         search_history,
     )
