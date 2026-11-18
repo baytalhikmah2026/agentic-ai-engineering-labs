@@ -5,7 +5,7 @@ import platform
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 import uvicorn
@@ -39,6 +39,12 @@ from sovereign_hq.memory.core import CoreMemory
 from sovereign_hq.memory.graph import KnowledgeGraph, build_graph
 from sovereign_hq.memory.recall import RecallMemory
 from sovereign_hq.memory.sessions import SessionStore, ThreadAccessError
+from sovereign_hq.memory.summaries import (
+    StoredSummary,
+    SummaryStore,
+    audit_and_reanchor,
+    summarize_thread,
+)
 from sovereign_hq.memory.vectors import ingest, make_store
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
@@ -223,8 +229,16 @@ def chat(
         f"Thread [bold]{current.thread_id}[/] of {user}: "
         f"{len(history.messages)} earlier message(s) loaded, {history.dropped} left out."
     )
+    earlier = history.messages
+    summary = SummaryStore(settings.state_db).latest(current.thread_id)
+    if history.dropped and summary is not None:
+        note = (
+            f"Summary of the earlier conversation (messages 1 to {summary.upto_seq}): "
+            f"{summary.content.summary}"
+        )
+        earlier = [{"role": "system", "content": note}, *earlier]
     agent, recorder = make_agent(settings, current.profile, user=user)
-    result = finish(agent, recorder, lambda: agent.run(question, history=history.messages))
+    result = finish(agent, recorder, lambda: agent.run(question, history=earlier))
     if result.status == "done":
         recall = RecallMemory(settings.redis_url, settings.recall_ttl_days)
         for role, content in (("user", question), ("assistant", result.answer)):
@@ -417,6 +431,55 @@ def memory_who(name: str) -> None:
     console.print(f"[bold]{name!r}[/] → {graph.name(node)} ({node})")
     console.print(Panel("\n".join(graph.facts_about(node)), title="Facts"))
     console.print(Panel("\n".join(graph.second_degree(node)), title="Second-degree connections"))
+
+
+def show_summary(stored: StoredSummary) -> None:
+    lines = [stored.content.summary, ""]
+    lines += [f"- {fact.claim} (#{fact.source_seq})" for fact in stored.content.facts]
+    title = f"Summary v{stored.version} of {stored.thread_id}, drift {stored.drift:.0%}"
+    console.print(Panel("\n".join(lines), title=title))
+
+
+def owned_records(settings: Settings, thread: str, user: str) -> list[dict[str, Any]]:
+    """The raw messages of a thread, after checking that it belongs to the user."""
+    sessions = SessionStore(settings.state_db)
+    try:
+        sessions.open_thread(user, thread)
+    except (ThreadAccessError, ValueError) as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from None
+    return sessions.records(thread)
+
+
+@memory_app.command("summarize")
+def memory_summarize(
+    thread: str, user: Annotated[str, typer.Option("--user", "-u", help="User ID")]
+) -> None:
+    """Summarise a thread from its raw messages; every fact cites its source message."""
+    settings = get_settings()
+    records = owned_records(settings, thread, user)
+    store = SummaryStore(settings.state_db)
+    stored, result = summarize_thread(LLM(settings), store, thread, records)
+    show_summary(stored)
+    for claim in result.unsupported:
+        console.print(f"[yellow]Not supported by its source: {claim}[/]")
+
+
+@memory_app.command("audit")
+def memory_audit(
+    thread: str, user: Annotated[str, typer.Option("--user", "-u", help="User ID")]
+) -> None:
+    """Fact-check a thread's latest summary against the raw messages; rebuild it on drift."""
+    settings = get_settings()
+    records = owned_records(settings, thread, user)
+    store = SummaryStore(settings.state_db)
+    result, fresh = audit_and_reanchor(LLM(settings), store, thread, records, settings.max_drift)
+    console.print(f"Drift: {result.drift:.0%} (limit {settings.max_drift:.0%})")
+    for claim in result.unsupported:
+        console.print(f"[red]Not supported by its source: {claim}[/]")
+    if fresh is not None:
+        console.print("[bold]Re-anchored:[/] a new summary was written from the raw messages.")
+        show_summary(fresh)
 
 
 @app.command()

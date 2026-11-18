@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     max_steps: int = Field(default=8, ge=1, le=50)
     token_budget: int = Field(default=12000, ge=500, le=1_000_000)
     history_tokens: int = Field(default=1500, ge=200, le=100_000)
+    max_drift: float = Field(default=0.1, gt=0, le=1)
     price_per_1k_tokens: float = Field(default=0.0, ge=0)
     data_dir: Path = Path("data")
     profiles_dir: Path = Path("agents/profiles")
