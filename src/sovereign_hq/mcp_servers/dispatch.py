@@ -15,6 +15,7 @@ from sovereign_hq import __version__
 from sovereign_hq.agent.profiles import AgentProfile, load_profile
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings
+from sovereign_hq.mcp_servers import PROJECT_URL
 from sovereign_hq.mcp_servers.records import connect_read_only
 
 EXPRESS_SURCHARGE = 0.25  # express handling: +25% of the base price
@@ -66,7 +67,10 @@ def build_server(settings: Settings) -> MCPServer:
     """An MCP server named sovereign-hq-dispatch."""
     server = MCPServer(
         "sovereign-hq-dispatch",
+        title="Sovereign HQ Dispatch Desk",
+        description="Freight quotes and the dispatch team's prompt templates.",
         version=__version__,
+        website_url=PROJECT_URL,
         instructions="Caravan Logistics dispatch desk: freight quotes and team prompts.",
     )
     seed = SeedData(settings.data_dir)
