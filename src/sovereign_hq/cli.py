@@ -69,6 +69,12 @@ from sovereign_hq.memory.vectors import ingest, make_store
 from sovereign_hq.orchestration.ensemble import Ensemble, Voter
 from sovereign_hq.orchestration.interleaved import InterleavedPlanner
 from sovereign_hq.orchestration.network import Network, Peer, make_tracker
+from sovereign_hq.orchestration.parallel import (
+    Branch,
+    ParallelSession,
+    SharedBoard,
+    make_branch_worker,
+)
 from sovereign_hq.orchestration.prefix import measure_swarm
 from sovereign_hq.orchestration.reflection import ReflectionLoop
 from sovereign_hq.orchestration.router import Router
@@ -1068,6 +1074,45 @@ def team_cache(shipment_id: str = "SHP-1003") -> None:
                 f"{stat.reused_pct:.0f}%",
                 f"{stat.prompt_ms:.0f}",
             )
+    console.print(table)
+
+
+@team_app.command("parallel")
+def team_parallel(shipment_id: str) -> None:
+    """Three reasoning branches work at once, sync on a heartbeat, and merge what they find."""
+    settings = get_settings()
+    seed = SeedData(settings.data_dir)
+    shipment = seed.shipments.get(shipment_id.strip().upper())
+    if shipment is None:
+        console.print(f"[red]No shipment with ID {shipment_id}.[/]")
+        raise typer.Exit(code=1)
+    country = shipment["destination"].split()[-1]
+    facts = {
+        "shipment": shipment,
+        "carriers": list(seed.carriers.values()),
+        "customs_rule": seed.customs_rules.get(country),
+    }
+    steps = ["Give your first findings.", "Refine them using what the others found."]
+    llm = LLM(settings)
+    outlooks = {
+        "route": "You choose the carrier (key carrier).",
+        "customs": "You list the documents (key documents).",
+        "risk": "You judge the risks (key risk) and also name a carrier (key carrier).",
+    }
+    branches = [
+        Branch(name, steps, make_branch_worker(llm, outlook, facts))
+        for name, outlook in outlooks.items()
+    ]
+    session = ParallelSession(branches, SharedBoard(), beat_seconds=0.5)
+    asyncio.run(session.run())
+    for line in session.log:
+        console.print(f"- {line}")
+    table = Table(title=f"Merged findings after {session.beats} heartbeat(s)")
+    for column in ("Key", "Value", "Sources", "Conflicts"):
+        table.add_column(column)
+    for key, entry in session.board.entries.items():
+        sources, conflicts = ", ".join(entry.sources), "; ".join(entry.conflicts)
+        table.add_row(key, entry.finding.value, sources, conflicts)
     console.print(table)
 
 
