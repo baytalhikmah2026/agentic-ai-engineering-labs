@@ -1,5 +1,6 @@
 """The sovereign-hq command line."""
 
+import asyncio
 import json
 import platform
 import time
@@ -35,11 +36,13 @@ from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.mcp_servers import SERVERS, load_server
+from sovereign_hq.mcp_servers.aggregator import Aggregator
 from sovereign_hq.mcp_servers.host import (
     connect_remote,
     get_prompt_messages,
     handshake,
     parse_pairs,
+    stdio_params,
 )
 from sovereign_hq.mcp_servers.http import MCP_PATH, serve_http
 from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
@@ -696,6 +699,49 @@ def mcp_prompt(
     if run:
         reply = LLM(settings).chat(messages)
         console.print(Panel(reply.text, title="model", border_style="yellow"))
+
+
+@mcp_app.command("tools")
+def mcp_tools(
+    sequential: Annotated[bool, typer.Option(help="Start the servers one by one")] = False,
+) -> None:
+    """Start every MCP server, merge all their tools into one list and show it."""
+
+    async def run() -> Aggregator:
+        async with Aggregator(sorted(SERVERS), stdio_params, parallel=not sequential) as hub:
+            return hub
+
+    hub = asyncio.run(run())
+    how = "one by one" if sequential else "in parallel"
+    console.print(f"Started {len(hub.clients)} servers {how} in {hub.startup_seconds:.1f} s.")
+    table = Table(title=f"{len(hub.registry)} tools from one client")
+    for column in ("Tool", "Server", "Description"):
+        table.add_column(column)
+    for name, route in sorted(hub.registry.items()):
+        table.add_row(name, route.server, route.description)
+    console.print(table)
+    for name, problem in hub.failed.items():
+        console.print(f"[yellow]{name} did not start: {problem}[/]")
+
+
+@mcp_app.command("call")
+def mcp_call(
+    tool: str,
+    arg: Annotated[list[str] | None, typer.Option("--arg", "-a", help="key=value")] = None,
+) -> None:
+    """Call one tool from the merged tool list of all MCP servers."""
+    try:
+        arguments = parse_pairs(arg or [])
+    except ValueError as error:
+        console.print(f"[red]{error.args[0]}[/]")
+        raise typer.Exit(code=1) from None
+
+    async def run() -> tuple[bool, str]:
+        async with Aggregator(sorted(SERVERS), stdio_params) as hub:
+            return await hub.call(tool, arguments)
+
+    is_error, text = asyncio.run(run())
+    console.print(Panel(text, title=tool, border_style="red" if is_error else "green"))
 
 
 @mcp_app.command("handshake")

@@ -1,0 +1,19 @@
+{
+  "base": "EUR",
+  "date": "2026-11-18",
+  "note": "Example rates for the course, not live market rates.",
+  "rates": {
+    "EUR": 1.0,
+    "USD": 1.08,
+    "GBP": 0.86,
+    "AED": 3.97,
+    "SAR": 4.05,
+    "QAR": 3.93,
+    "JOD": 0.77,
+    "TRY": 37.6,
+    "PLN": 4.31,
+    "NOK": 11.7,
+    "MAD": 10.8,
+    "TND": 3.38
+  }
+}
