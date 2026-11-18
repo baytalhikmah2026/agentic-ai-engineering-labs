@@ -1,14 +1,18 @@
-"""The dispatch server: tools that work out freight quotes for Caravan Logistics."""
+"""The dispatch server: freight quotes, and the team's best ways of working as prompts."""
 
+import json
 from pathlib import Path
 from typing import Annotated
 
+from mcp import MCPError
 from mcp.server import MCPServer
+from mcp.server.mcpserver import AssistantMessage, Message, UserMessage
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import INVALID_PARAMS, ToolAnnotations
 from pydantic import BaseModel, Field
 
 from sovereign_hq import __version__
+from sovereign_hq.agent.profiles import AgentProfile, load_profile
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings
 from sovereign_hq.mcp_servers.records import connect_read_only
@@ -46,14 +50,32 @@ def booked_carrier(state_db: Path, shipment_id: str) -> str | None:
     return row["carrier_id"] if row else None
 
 
+def frame(profile: AgentProfile, context: dict, task: str, output: str) -> str:
+    """One fixed shape for every prompt: role, rules, facts, task and output format."""
+    rules = "\n".join(f"- {rule}" for rule in profile.boundaries)
+    return (
+        f"ROLE\n{profile.persona}\nGoal: {profile.goal}\n\n"
+        f"RULES\n{rules}\n- Use only the facts below.\n\n"
+        f"FACTS\n{json.dumps(context, indent=2)}\n\n"
+        f"TASK\n{task}\n\n"
+        f"OUTPUT FORMAT\n{output}\nStyle: {profile.style}"
+    )
+
+
 def build_server(settings: Settings) -> MCPServer:
     """An MCP server named sovereign-hq-dispatch."""
     server = MCPServer(
         "sovereign-hq-dispatch",
         version=__version__,
-        instructions="Caravan Logistics dispatch desk: freight quotes.",
+        instructions="Caravan Logistics dispatch desk: freight quotes and team prompts.",
     )
     seed = SeedData(settings.data_dir)
+
+    def shipment_or_error(shipment_id: str) -> dict:
+        shipment = seed.shipments.get(shipment_id.strip().upper())
+        if shipment is None:
+            raise MCPError(INVALID_PARAMS, f"No shipment with ID {shipment_id}.")
+        return shipment
 
     @server.tool(annotations=ToolAnnotations(title="Freight quote", read_only_hint=True))
     def quote_shipment(
@@ -89,5 +111,57 @@ def build_server(settings: Settings) -> MCPServer:
             total_eur=round(base + express_part + insurance, 2),
             already_booked_with=booked_carrier(settings.state_db, shipment_id),
         )
+
+    @server.prompt(title="Carrier plan (Dana, dispatcher)")
+    def carrier_plan(shipment_id: str) -> list[Message]:
+        """Plan the carrier for one shipment the way the dispatcher does."""
+        shipment = shipment_or_error(shipment_id)
+        cold = shipment["temperature_controlled"] == "true"
+        carriers = [
+            row
+            for row in seed.carriers.values()
+            if row["temperature_controlled"] == "true" or not cold
+        ]
+        text = frame(
+            load_profile("dispatcher", settings.profiles_dir),
+            {"shipment": shipment, "allowed_carriers": carriers},
+            f"Recommend one carrier for {shipment['shipment_id']}. "
+            "Weigh the on-time record first, then the price per kg.",
+            "Recommended carrier: <carrier ID> (<name>)\n"
+            "Why: <one sentence>\n"
+            "Next step: <one sentence>",
+        )
+        return [UserMessage(text)]
+
+    @server.prompt(title="Customs checklist (Omar, customs clerk)")
+    def customs_checklist(shipment_id: str) -> list[Message]:
+        """List what customs needs for one shipment, the way the customs clerk does."""
+        shipment = shipment_or_error(shipment_id)
+        country = shipment["destination"].split()[-1]
+        text = frame(
+            load_profile("customs_clerk", settings.profiles_dir),
+            {"shipment": shipment, "customs_rule": seed.customs_rules.get(country)},
+            f"List the documents and checks {shipment['shipment_id']} needs to enter {country}.",
+            "1. <document>\n2. <document>\n...\n"
+            "Cold-chain inspection: <yes or no>\n"
+            "Expected clearance: <days> days",
+        )
+        return [UserMessage(text)]
+
+    @server.prompt(title="Customer update (Dana, dispatcher)")
+    def customer_update(shipment_id: str, tone: str = "friendly") -> list[Message]:
+        """A short status e-mail to the customer, in a formal or friendly tone."""
+        if tone not in ("formal", "friendly"):
+            raise MCPError(INVALID_PARAMS, "tone must be formal or friendly.")
+        shipment = shipment_or_error(shipment_id)
+        text = frame(
+            load_profile("dispatcher", settings.profiles_dir),
+            {"shipment": shipment},
+            f"Write a {tone} status e-mail to {shipment['customer']} about this shipment. "
+            "Use at most 80 words, and never promise a date that is not in the facts.",
+            "A subject line, then the e-mail body, signed 'Dana, Caravan Logistics'.",
+        )
+        opening = f"Subject: Update on your shipment {shipment['shipment_id']}\n\n"
+        return [UserMessage(text), AssistantMessage(opening)]
 
     return server

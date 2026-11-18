@@ -9,6 +9,7 @@ from typing import Annotated, Any
 
 import typer
 import uvicorn
+from mcp import MCPError
 from ollama import Client
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -34,6 +35,7 @@ from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.mcp_servers import SERVERS, load_server
+from sovereign_hq.mcp_servers.host import get_prompt_messages, parse_pairs
 from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
 from sovereign_hq.memory.blackboard import Blackboard, Note
 from sovereign_hq.memory.chunking import load_chunks
@@ -631,6 +633,30 @@ def mcp_serve(name: str) -> None:
         error_console.print(f"[red]{error.args[0]}[/]")
         raise typer.Exit(code=2) from None
     server.run("stdio")
+
+
+@mcp_app.command("prompt")
+def mcp_prompt(
+    server: str,
+    name: str,
+    arg: Annotated[list[str] | None, typer.Option("--arg", "-a", help="key=value")] = None,
+    run: Annotated[bool, typer.Option(help="Send the prompt to the local model")] = False,
+) -> None:
+    """Fetch a prompt template from one of our MCP servers, and optionally run it."""
+    settings = get_settings()
+    try:
+        messages = get_prompt_messages(load_server(server, settings), name, parse_pairs(arg or []))
+    except MCPError as error:
+        console.print(f"[red]{error.message}[/]")
+        raise typer.Exit(code=1) from None
+    except (KeyError, ValueError) as error:
+        console.print(f"[red]{error.args[0]}[/]")
+        raise typer.Exit(code=1) from None
+    for message in messages:
+        console.print(Panel(message["content"], title=message["role"], border_style="cyan"))
+    if run:
+        reply = LLM(settings).chat(messages)
+        console.print(Panel(reply.text, title="model", border_style="yellow"))
 
 
 @app.command()
