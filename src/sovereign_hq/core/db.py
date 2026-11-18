@@ -1,4 +1,4 @@
-"""The headquarters' local state database (SQLite): bookings, approvals, conversations."""
+"""The headquarters' local state database (SQLite): bookings, approvals, conversations, memory."""
 
 import sqlite3
 from collections.abc import Iterator
@@ -36,6 +36,13 @@ CREATE TABLE IF NOT EXISTS messages (
     content    TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (thread_id, seq)
+);
+CREATE TABLE IF NOT EXISTS core_memory (
+    user_id    TEXT NOT NULL,
+    block      TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, block)
 );
 """
 

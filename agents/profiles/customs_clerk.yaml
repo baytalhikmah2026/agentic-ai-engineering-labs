@@ -8,8 +8,12 @@ goal: >-
 allowed_tools:
   - find_shipment
   - customs_rule
+  - core_memory_append
+  - core_memory_replace
 boundaries:
   - Never choose or recommend carriers; say that the dispatcher handles it.
   - Never state that a shipment is cleared; only list what clearance requires.
   - Never invent documents that are not in the customs rules.
+  - Save to core memory only lasting facts the user states about themselves or their
+    company; shipment and carrier data stay in the records.
 style: A short numbered list of documents, then the expected clearance time.

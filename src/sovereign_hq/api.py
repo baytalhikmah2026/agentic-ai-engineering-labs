@@ -13,12 +13,13 @@ from sovereign_hq.agent.approvals import ApprovalStore
 from sovereign_hq.agent.guards import AgentStopped, LoopDetected, StepLimitExceeded
 from sovereign_hq.agent.profiles import load_profile
 from sovereign_hq.agent.react import AgentResult, ReActAgent
-from sovereign_hq.agent.tools import build_tools
+from sovereign_hq.agent.toolbox import build_toolbox
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
+from sovereign_hq.memory.core import CoreMemory
 from sovereign_hq.protocol.jsonrpc import (
     AGENT_STOPPED,
     BUDGET_EXCEEDED,
@@ -57,10 +58,14 @@ class DecideParams(BaseModel):
     changes: dict[str, str] = Field(default_factory=dict)
 
 
+# Calls over JSON-RPC come from other systems, which share one core memory.
+API_USER = "api"
+
+
 def build_dispatcher(settings: Settings) -> Dispatcher:
     """Register every JSON-RPC method Sovereign HQ offers."""
     seed = SeedData(settings.data_dir)
-    tools = build_tools(seed, settings.state_db)
+    tools = build_toolbox(settings, API_USER)
     store = ApprovalStore(settings.state_db)
     dispatcher = Dispatcher()
 
@@ -76,6 +81,7 @@ def build_dispatcher(settings: Settings) -> Dispatcher:
             profile,
             max_steps=settings.max_steps,
             approvals=store,
+            memory=CoreMemory(settings.state_db, API_USER).render,
         )
 
     def outcome(agent: ReActAgent, run: Callable[[], AgentResult]) -> dict[str, Any]:

@@ -34,6 +34,7 @@ class ReActAgent:
         max_steps: int = 8,
         on_event: Callable[[str, str], None] | None = None,
         approvals: ApprovalStore | None = None,
+        memory: Callable[[], str] | None = None,
     ) -> None:
         unknown = [name for name in profile.allowed_tools if name not in tools]
         if unknown:
@@ -45,9 +46,12 @@ class ReActAgent:
         self.max_steps = max_steps
         self.on_event = on_event or (lambda kind, text: None)
         self.approvals = approvals
+        self.memory = memory
 
     def system_prompt(self) -> str:
-        return build_system_prompt(self.profile, self.tools.values())
+        """Fixed instructions first, then the current core memory (read fresh every time)."""
+        core = self.memory() if self.memory is not None else ""
+        return build_system_prompt(self.profile, self.tools.values(), core)
 
     def run(self, question: str, history: list[dict[str, str]] | None = None) -> AgentResult:
         """Answer a question; earlier messages of the conversation come before it."""
@@ -80,6 +84,8 @@ class ReActAgent:
         loops = LoopGuard()
         while True:
             step_number = steps.tick()
+            if self.memory is not None:
+                messages[0] = {"role": "system", "content": self.system_prompt()}
             try:
                 step = generate_structured(
                     self.llm,

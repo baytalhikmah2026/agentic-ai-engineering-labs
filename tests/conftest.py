@@ -9,9 +9,9 @@ from helpers import FakeLLM
 from sovereign_hq.agent.approvals import ApprovalStore
 from sovereign_hq.agent.profiles import load_profile
 from sovereign_hq.agent.react import ReActAgent
-from sovereign_hq.agent.tools import build_tools
-from sovereign_hq.core.seed import SeedData
+from sovereign_hq.agent.toolbox import build_toolbox
 from sovereign_hq.core.settings import Settings
+from sovereign_hq.memory.core import CoreMemory
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -31,14 +31,14 @@ def settings(tmp_path: Path) -> Settings:
 def make_agent(settings: Settings):
     """Build a real agent around a FakeLLM with the given scripted replies."""
 
-    def build(profile: str, replies: list[dict[str, Any]]) -> ReActAgent:
-        tools = build_tools(SeedData(settings.data_dir), settings.state_db)
+    def build(profile: str, replies: list[dict[str, Any]], user: str = "tester") -> ReActAgent:
         return ReActAgent(
             FakeLLM(replies),  # type: ignore[arg-type]
-            tools,
+            build_toolbox(settings, user),
             load_profile(profile, settings.profiles_dir),
             max_steps=settings.max_steps,
             approvals=ApprovalStore(settings.state_db),
+            memory=CoreMemory(settings.state_db, user).render,
         )
 
     return build

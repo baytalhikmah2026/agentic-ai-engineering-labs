@@ -17,7 +17,7 @@ Role: {role}
 - Only use the tools listed below. If a request is outside your goal or boundaries,
   give a final_answer that says so and names who can help.
 
-# Tools you may use
+{memory}# Tools you may use
 {tools}
 
 # Reply format
@@ -31,8 +31,8 @@ Use a tool before you answer. Every fact in your final answer must come from an 
 Style of the final answer: {style}"""
 
 
-def build_system_prompt(profile: AgentProfile, tools: Iterable[Tool]) -> str:
-    """Fill the Persona-Goal-Boundary template for one agent."""
+def build_system_prompt(profile: AgentProfile, tools: Iterable[Tool], memory: str = "") -> str:
+    """Fill the Persona-Goal-Boundary template for one agent, with its core memory if any."""
     tools = list(tools)
     return TEMPLATE.format(
         persona=profile.persona,
@@ -42,4 +42,5 @@ def build_system_prompt(profile: AgentProfile, tools: Iterable[Tool]) -> str:
         tools="\n".join(tool.describe() for tool in tools),
         names=", ".join(tool.name for tool in tools),
         style=profile.style or "clear and short",
+        memory=f"{memory}\n\n" if memory else "",
     )

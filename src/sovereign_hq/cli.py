@@ -20,7 +20,7 @@ from sovereign_hq.agent.guards import AgentStopped
 from sovereign_hq.agent.mission import dispatch_mission
 from sovereign_hq.agent.profiles import list_profiles, load_profile
 from sovereign_hq.agent.react import AgentResult, ReActAgent
-from sovereign_hq.agent.tools import build_tools
+from sovereign_hq.agent.toolbox import build_toolbox
 from sovereign_hq.core.db import open_db
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
@@ -29,11 +29,14 @@ from sovereign_hq.core.trace import TraceRecorder, read_trace
 from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.structured import StructuredOutputError
+from sovereign_hq.memory.core import CoreMemory
 from sovereign_hq.memory.sessions import SessionStore, ThreadAccessError
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
 approvals_app = typer.Typer(help="Decide on actions that wait for a human.")
 app.add_typer(approvals_app, name="approvals")
+memory_app = typer.Typer(help="Look into the agents' memory.")
+app.add_typer(memory_app, name="memory")
 console = Console()
 
 
@@ -89,9 +92,9 @@ def show_event(kind: str, text: str) -> None:
 
 
 def make_agent(
-    settings: Settings, profile: str, budget: int | None = None
+    settings: Settings, profile: str, budget: int | None = None, user: str = "ops"
 ) -> tuple[ReActAgent, TraceRecorder]:
-    """Build an agent with tools, guards, budget, approval desk and a trace recorder."""
+    """Build an agent for one user: tools, memory, guards, budget, approvals and a recorder."""
     agent_profile = load_profile(profile, settings.profiles_dir)
     token_budget = TokenBudget(budget or settings.token_budget, settings.price_per_1k_tokens)
     recorder = TraceRecorder(settings.traces_dir)
@@ -102,11 +105,12 @@ def make_agent(
 
     agent = ReActAgent(
         LLM(settings, budget=token_budget),
-        build_tools(SeedData(settings.data_dir), settings.state_db),
+        build_toolbox(settings, user),
         agent_profile,
         max_steps=settings.max_steps,
         on_event=on_event,
         approvals=ApprovalStore(settings.state_db),
+        memory=CoreMemory(settings.state_db, user).render,
     )
     return agent, recorder
 
@@ -210,7 +214,7 @@ def chat(
         f"Thread [bold]{current.thread_id}[/] of {user}: "
         f"{len(history.messages)} earlier message(s) loaded, {history.dropped} left out."
     )
-    agent, recorder = make_agent(settings, current.profile)
+    agent, recorder = make_agent(settings, current.profile, user=user)
     result = finish(agent, recorder, lambda: agent.run(question, history=history.messages))
     if result.status == "done":
         sessions.append(current.thread_id, "user", question)
@@ -227,6 +231,12 @@ def threads(user: Annotated[str, typer.Option("--user", "-u", help="User ID")]) 
     for item, count in SessionStore(get_settings().state_db).threads(user):
         table.add_row(item.thread_id, item.profile, item.created_at, str(count))
     console.print(table)
+
+
+@memory_app.command("show")
+def memory_show(user: Annotated[str, typer.Option("--user", "-u", help="User ID")]) -> None:
+    """Show the core memory the agents keep about one user."""
+    console.print(Panel(CoreMemory(get_settings().state_db, user).render(), title="Core memory"))
 
 
 @app.command()
