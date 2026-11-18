@@ -10,6 +10,7 @@ from sovereign_hq.core.settings import Settings
 SERVERS: dict[str, str] = {
     "status": "sovereign_hq.mcp_servers.status",
     "records": "sovereign_hq.mcp_servers.records",
+    "dispatch": "sovereign_hq.mcp_servers.dispatch",
 }
 
 
