@@ -3,6 +3,7 @@
 import asyncio
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,10 +11,22 @@ import httpx2
 from mcp import Client, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
-from mcp.types import ElicitRequestParams, ElicitResult
+from mcp.types import (
+    CreateMessageRequestParams,
+    CreateMessageResult,
+    ElicitRequestParams,
+    ElicitResult,
+    ErrorData,
+    TextContent,
+)
 from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Confirm, FloatPrompt, IntPrompt, Prompt
+
+from sovereign_hq.llm.budget import BudgetExceeded
+from sovereign_hq.llm.client import LLM
+
+USER_REJECTED = -1  # the error code MCP uses when the user says no to a sampling request
 
 
 def parse_pairs(pairs: list[str]) -> dict[str, str]:
@@ -136,4 +149,56 @@ async def ask_in_terminal(context: object, params: ElicitRequestParams) -> Elici
     if not Confirm.ask("Send these answers to the server?"):
         return ElicitResult(action="decline")
     return ElicitResult(action="accept", content=answers)
+
+
+def text_of(content: object) -> str:
+    """The text of one sampling message, whether it holds one block or a list of blocks."""
+    blocks = content if isinstance(content, list) else [content]
+    return "\n".join(block.text for block in blocks if getattr(block, "type", "") == "text")
+
+
+def make_sampling_callback(
+    llm: LLM,
+    max_calls: int = 3,
+    max_tokens: int = 400,
+    approve: Callable[[str], bool] | None = None,
+):
+    """A sampling callback with limits: a few calls per session, a token cap, a human yes."""
+    calls = 0
+
+    async def sample(context: object, params: CreateMessageRequestParams):
+        nonlocal calls
+        if calls >= max_calls:
+            limit = f"Limit of {max_calls} model calls reached."
+            return ErrorData(code=USER_REJECTED, message=limit)
+        request = "\n\n".join(text_of(message.content) for message in params.messages)
+        if approve is not None and not approve(request):
+            return ErrorData(code=USER_REJECTED, message="The user declined the model call.")
+        calls += 1
+        messages = [{"role": "system", "content": params.system_prompt or ""}] + [
+            {"role": message.role, "content": text_of(message.content)}
+            for message in params.messages
+        ]
+        options = {"num_predict": min(params.max_tokens, max_tokens)}
+        if params.temperature is not None:
+            options["temperature"] = params.temperature
+        try:
+            reply = llm.chat(messages, options=options)
+        except BudgetExceeded as error:
+            return ErrorData(code=USER_REJECTED, message=str(error))
+        return CreateMessageResult(
+            role="assistant",
+            content=TextContent(type="text", text=reply.text),
+            model=llm.model,
+            stop_reason="endTurn",
+        )
+
+    return sample
+
+
+def approve_in_terminal(request: str) -> bool:
+    """Show what a server wants the model to do, and ask the person first."""
+    console = Console()
+    console.print(Panel(request, title="A server wants to use your model", border_style="yellow"))
+    return Confirm.ask("Allow this model call?")
 

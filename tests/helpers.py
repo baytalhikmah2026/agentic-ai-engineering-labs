@@ -13,6 +13,7 @@ class FakeLLM:
         self.replies = [json.dumps(reply) for reply in replies]
         self.calls: list[list[dict[str, str]]] = []
         self.budget = None
+        self.model = "fake-model"
 
     def chat(self, messages: list[dict[str, str]], **_: Any) -> LLMReply:
         self.calls.append(list(messages))
