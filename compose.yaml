@@ -10,5 +10,16 @@ services:
       - ollama-models:/root/.ollama
     restart: unless-stopped
 
+  redis:
+    image: redis:8.10.3
+    container_name: shq-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+
 volumes:
   ollama-models:
+  redis-data:

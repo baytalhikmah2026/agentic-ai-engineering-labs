@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from sovereign_hq.core.db import open_db
 from sovereign_hq.core.ids import new_id, now_iso
@@ -79,6 +80,16 @@ class SessionStore:
                 "SELECT role, content FROM messages WHERE thread_id = ? ORDER BY seq", (thread_id,)
             ).fetchall()
         return [{"role": row["role"], "content": row["content"]} for row in rows]
+
+    def records(self, thread_id: str) -> list[dict[str, Any]]:
+        """Every message with its position and time, oldest first (for copying elsewhere)."""
+        with open_db(self.state_db) as db:
+            rows = db.execute(
+                "SELECT seq, role, content, created_at FROM messages WHERE thread_id = ?"
+                " ORDER BY seq",
+                (thread_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def history(self, thread_id: str, max_tokens: int) -> History:
         """The newest messages that fit max_tokens (context pruning), oldest first."""

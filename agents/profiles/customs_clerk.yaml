@@ -10,6 +10,7 @@ allowed_tools:
   - customs_rule
   - core_memory_append
   - core_memory_replace
+  - search_history
 boundaries:
   - Never choose or recommend carriers; say that the dispatcher handles it.
   - Never state that a shipment is cleared; only list what clearance requires.

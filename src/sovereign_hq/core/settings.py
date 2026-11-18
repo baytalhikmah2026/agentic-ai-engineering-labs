@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     traces_dir: Path = Path("reports/traces")
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8100, ge=1024, le=65535)
+    redis_url: str = "redis://localhost:6379/0"
+    recall_ttl_days: int = Field(default=30, ge=1, le=3650)
 
 
 @lru_cache

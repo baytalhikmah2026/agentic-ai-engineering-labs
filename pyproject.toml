@@ -11,6 +11,7 @@ dependencies = [
     "pydantic==2.14.3",
     "pydantic-settings==2.16.3",
     "pyyaml==6.0.3",
+    "redis==8.1.0",
     "rich==15.0.0",
     "typer==0.29.1",
     "uvicorn==0.54.0",

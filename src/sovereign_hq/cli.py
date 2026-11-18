@@ -2,13 +2,16 @@
 
 import json
 import platform
+import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated
 
 import typer
 import uvicorn
 from ollama import Client
 from pydantic import ValidationError
+from redis.exceptions import ConnectionError as RedisConnectionError
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -30,6 +33,7 @@ from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.memory.core import CoreMemory
+from sovereign_hq.memory.recall import RecallMemory
 from sovereign_hq.memory.sessions import SessionStore, ThreadAccessError
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
@@ -217,8 +221,13 @@ def chat(
     agent, recorder = make_agent(settings, current.profile, user=user)
     result = finish(agent, recorder, lambda: agent.run(question, history=history.messages))
     if result.status == "done":
-        sessions.append(current.thread_id, "user", question)
-        sessions.append(current.thread_id, "assistant", result.answer)
+        recall = RecallMemory(settings.redis_url, settings.recall_ttl_days)
+        for role, content in (("user", question), ("assistant", result.answer)):
+            seq = sessions.append(current.thread_id, role, content)
+            try:
+                recall.save(user, current.thread_id, seq, role, content, time.time())
+            except RedisConnectionError:
+                console.print("[yellow]Redis is not reachable; saved in the thread only.[/]")
     console.print(f'Continue with: sovereign-hq chat "..." -u {user} -t {current.thread_id}')
 
 
@@ -237,6 +246,38 @@ def threads(user: Annotated[str, typer.Option("--user", "-u", help="User ID")]) 
 def memory_show(user: Annotated[str, typer.Option("--user", "-u", help="User ID")]) -> None:
     """Show the core memory the agents keep about one user."""
     console.print(Panel(CoreMemory(get_settings().state_db, user).render(), title="Core memory"))
+
+
+@memory_app.command("sync")
+def memory_sync(user: Annotated[str, typer.Option("--user", "-u", help="User ID")]) -> None:
+    """Copy all saved threads of one user into recall memory (Redis)."""
+    settings = get_settings()
+    sessions = SessionStore(settings.state_db)
+    recall = RecallMemory(settings.redis_url, settings.recall_ttl_days)
+    count = 0
+    for thread, _ in sessions.threads(user):
+        for record in sessions.records(thread.thread_id):
+            ts = datetime.fromisoformat(record["created_at"]).timestamp()
+            recall.save(
+                user, thread.thread_id, record["seq"], record["role"], record["content"], ts
+            )
+            count += 1
+    console.print(f"Copied {count} message(s) of {user} into recall memory.")
+
+
+@memory_app.command("search")
+def memory_search(
+    words: str, user: Annotated[str, typer.Option("--user", "-u", help="User ID")]
+) -> None:
+    """Search everything one user and the agents said, across all threads."""
+    settings = get_settings()
+    recall = RecallMemory(settings.redis_url, settings.recall_ttl_days)
+    table = Table(title=f"Recall memory of {user}: {words}")
+    for column in ("Day", "Thread", "#", "Role", "Message"):
+        table.add_column(column)
+    for hit in recall.search(user, words):
+        table.add_row(hit.day, hit.thread_id, str(hit.seq), hit.role, hit.content[:120])
+    console.print(table)
 
 
 @app.command()
