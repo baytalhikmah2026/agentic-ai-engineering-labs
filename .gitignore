@@ -17,7 +17,8 @@ data/models/
 reports/
 
 # Editor and operating-system files
-.vscode/
+.vscode/*
+!.vscode/mcp.json
 .idea/
 .DS_Store
 Thumbs.db
