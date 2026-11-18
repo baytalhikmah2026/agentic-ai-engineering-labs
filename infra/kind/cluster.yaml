@@ -1,0 +1,7 @@
+# A one-node Kubernetes cluster on your laptop, made by kind (Kubernetes in Docker).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: sovereign-hq
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0

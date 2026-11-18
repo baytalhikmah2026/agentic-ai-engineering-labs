@@ -22,6 +22,7 @@ SERVERS: dict[str, str] = {
     "people": "sovereign_hq.mcp_servers.catalog:build_people",
     "board": "sovereign_hq.mcp_servers.catalog:build_board",
     "archive": "sovereign_hq.mcp_servers.catalog:build_archive",
+    "k8s": "sovereign_hq.mcp_servers.k8s",
 }
 
 
