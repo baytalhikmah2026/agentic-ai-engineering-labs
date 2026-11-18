@@ -4,11 +4,13 @@ import asyncio
 import json
 import platform
 import random
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
+import redis
 import typer
 import uvicorn
 from mcp import MCPError
@@ -68,6 +70,7 @@ from sovereign_hq.memory.summaries import (
 from sovereign_hq.memory.vectors import ingest, make_store
 from sovereign_hq.orchestration.ensemble import Ensemble, Voter
 from sovereign_hq.orchestration.interleaved import InterleavedPlanner
+from sovereign_hq.orchestration.locks import LockManager, book_slots
 from sovereign_hq.orchestration.network import Network, Peer, make_tracker
 from sovereign_hq.orchestration.parallel import (
     Branch,
@@ -1114,6 +1117,37 @@ def team_parallel(shipment_id: str) -> None:
         sources, conflicts = ", ".join(entry.sources), "; ".join(entry.conflicts)
         table.add_row(key, entry.finding.value, sources, conflicts)
     console.print(table)
+
+
+@team_app.command("locks")
+def team_locks(
+    agents: Annotated[int, typer.Option(min=2, max=50, help="How many agents at once")] = 12,
+    lock: Annotated[bool, typer.Option(help="Use the lock manager")] = True,
+) -> None:
+    """Many agents take a pallet slot on CAR-04 at the same time, with or without locks."""
+    client = redis.Redis.from_url(get_settings().redis_url, decode_responses=True, protocol=2)
+    record, start = "shq:capacity:CAR-04:2026-11-20", 40
+    client.set(record, start)
+    locks = LockManager(client) if lock else None
+    threads = [
+        threading.Thread(target=book_slots, args=(client, locks, f"agent-{n}", record))
+        for n in range(agents)
+    ]
+    began = time.perf_counter()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    seconds = time.perf_counter() - began
+    free = int(client.get(record))
+    lost = free - (start - agents)
+    colour = "green" if lost == 0 else "red"
+    console.print(
+        f"[{colour}]{agents} agents, {'with' if lock else 'without'} locks: "
+        f"{free} slots left, expected {start - agents}, lost updates: {lost} ({seconds:.2f} s)[/]"
+    )
+    for line in (locks or LockManager(client)).watchdog():
+        console.print(f"- watchdog: {line}")
 
 
 @app.command()
