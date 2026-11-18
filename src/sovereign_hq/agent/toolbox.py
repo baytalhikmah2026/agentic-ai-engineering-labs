@@ -6,6 +6,7 @@ from sovereign_hq.core.settings import Settings
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.memory.archive import ArchiveMemory, build_archive_tools
 from sovereign_hq.memory.core import CoreMemory, build_core_memory_tools
+from sovereign_hq.memory.graph import build_graph_tools
 from sovereign_hq.memory.recall import RecallMemory, build_recall_tools
 from sovereign_hq.memory.retrieval import Reranker, Retriever, build_knowledge_tools
 from sovereign_hq.memory.vectors import make_store
@@ -30,4 +31,5 @@ def build_toolbox(settings: Settings, user_id: str) -> dict[str, Tool]:
     tools |= build_recall_tools(recall, user_id)
     tools |= build_archive_tools(ArchiveMemory(settings.archive_dir), user_id)
     tools |= build_knowledge_tools(make_retriever(settings))
+    tools |= build_graph_tools(settings.graph_path)
     return tools

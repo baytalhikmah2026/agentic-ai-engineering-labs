@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     min_rerank_score: float = Field(default=0.0, ge=-20, le=20)
     rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     models_dir: Path = Path("data/models")
+    graph_path: Path = Path("data/state/graph.json")
 
 
 @lru_cache
