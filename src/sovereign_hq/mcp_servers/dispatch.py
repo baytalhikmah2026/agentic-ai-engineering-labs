@@ -13,10 +13,17 @@ from mcp.server.mcpserver import (
     ElicitationResult,
     Message,
     Resolve,
+    Sample,
     UserMessage,
 )
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import INVALID_PARAMS, ToolAnnotations
+from mcp.types import (
+    INVALID_PARAMS,
+    CreateMessageResult,
+    SamplingMessage,
+    TextContent,
+    ToolAnnotations,
+)
 from pydantic import BaseModel, Field
 
 from sovereign_hq import __version__
@@ -29,6 +36,8 @@ from sovereign_hq.mcp_servers.records import connect_read_only
 
 EXPRESS_SURCHARGE = 0.25  # express handling: +25% of the base price
 INSURANCE_RATE = 0.003  # cargo insurance: 0.3% of the declared value
+SUMMARY_TOKENS = 200  # the most we ask the client's model to write
+SUMMARY_CHARS = 600  # the most we pass on, whatever comes back
 
 ShipmentId = Annotated[str, Field(pattern=r"^SHP-\d{4}$", description="shipment ID, e.g. SHP-1004")]
 CarrierId = Annotated[str, Field(pattern=r"^CAR-\d{2}$", description="carrier ID, e.g. CAR-01")]
@@ -177,6 +186,34 @@ def build_server(settings: Settings) -> MCPServer:
         if answer.startswith("Error:"):
             raise ToolError(answer.removeprefix("Error: "))
         return answer
+
+    def write_summary(shipment_id: str) -> Sample:
+        """Resolver: ask the client's model to turn our records into a customer summary."""
+        shipment = seed.shipments.get(shipment_id)
+        if shipment is None:
+            raise ToolError(f"No shipment with ID {shipment_id}.")
+        facts = {**shipment, "booked_with": booked_carrier(settings.state_db, shipment_id)}
+        request = (
+            "Write a three-sentence status summary for the customer of this shipment. "
+            f"Mention {shipment_id}. Use only these facts:\n{json.dumps(facts, indent=2)}"
+        )
+        return Sample(
+            [SamplingMessage(role="user", content=TextContent(type="text", text=request))],
+            max_tokens=SUMMARY_TOKENS,
+            system_prompt="You write short, friendly, factual logistics updates.",
+            temperature=0.2,
+        )
+
+    @server.tool(annotations=ToolAnnotations(title="Customer summary", read_only_hint=True))
+    def summarize_for_customer(
+        shipment_id: ShipmentId,
+        draft: Annotated[CreateMessageResult, Resolve(write_summary)],
+    ) -> str:
+        """A short customer summary of one shipment, written by the client's AI model."""
+        text = draft.content.text.strip() if draft.content.type == "text" else ""
+        if not text:
+            raise ToolError("The client's model returned no text.")
+        return f"{shipment_id} summary (model: {draft.model}):\n{text[:SUMMARY_CHARS]}"
 
     @server.prompt(title="Carrier plan (Dana, dispatcher)")
     def carrier_plan(shipment_id: str) -> list[Message]:

@@ -38,10 +38,12 @@ from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.mcp_servers import SERVERS, load_server
 from sovereign_hq.mcp_servers.aggregator import Aggregator
 from sovereign_hq.mcp_servers.host import (
+    approve_in_terminal,
     ask_in_terminal,
     connect_remote,
     get_prompt_messages,
     handshake,
+    make_sampling_callback,
     parse_pairs,
     stdio_params,
 )
@@ -738,7 +740,15 @@ def mcp_call(
         raise typer.Exit(code=1) from None
 
     async def run() -> tuple[bool, str]:
-        hub = Aggregator(sorted(SERVERS), stdio_params, elicitation_callback=ask_in_terminal)
+        settings = get_settings()
+        budget = TokenBudget(settings.token_budget, settings.price_per_1k_tokens)
+        sampling = make_sampling_callback(LLM(settings, budget=budget), approve=approve_in_terminal)
+        hub = Aggregator(
+            sorted(SERVERS),
+            stdio_params,
+            elicitation_callback=ask_in_terminal,
+            sampling_callback=sampling,
+        )
         async with hub:
             return await hub.call(tool, arguments)
 
