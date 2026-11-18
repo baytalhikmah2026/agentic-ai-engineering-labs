@@ -4,7 +4,7 @@ import json
 import platform
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 import typer
@@ -32,6 +32,7 @@ from sovereign_hq.core.trace import TraceRecorder, read_trace
 from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.structured import StructuredOutputError
+from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
 from sovereign_hq.memory.core import CoreMemory
 from sovereign_hq.memory.recall import RecallMemory
 from sovereign_hq.memory.sessions import SessionStore, ThreadAccessError
@@ -277,6 +278,46 @@ def memory_search(
         table.add_column(column)
     for hit in recall.search(user, words):
         table.add_row(hit.day, hit.thread_id, str(hit.seq), hit.role, hit.content[:120])
+    console.print(table)
+
+
+@memory_app.command("archive")
+def memory_archive(
+    older_than_days: Annotated[
+        int | None, typer.Option(help="Archive messages older than this many days")
+    ] = None,
+) -> None:
+    """Move old messages from recall memory (Redis) into the Parquet archive."""
+    settings = get_settings()
+    days = older_than_days or settings.archive_after_days
+    recall = RecallMemory(settings.redis_url, settings.recall_ttl_days)
+    moved, path = move_to_archive(recall, ArchiveMemory(settings.archive_dir), days)
+    if path is None:
+        console.print(f"No messages older than {days} days in recall memory.")
+        return
+    console.print(f"Archived {moved} message(s) older than {days} days into {path.as_posix()}")
+
+
+@memory_app.command("search-archive")
+def memory_search_archive(
+    keyword: str,
+    user: Annotated[str, typer.Option("--user", "-u", help="User ID")],
+    since: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"])] = None,
+    until: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"])] = None,
+) -> None:
+    """Search one user's archived messages for a keyword, optionally inside a date range."""
+    archive = ArchiveMemory(get_settings().archive_dir)
+    hits = archive.search(
+        user, keyword, since.date() if since else None, until.date() if until else None
+    )
+    table = Table(title=f"Archive of {user}: {keyword}")
+    for column in ("Day", "Thread", "#", "Role", "Hits", "Message"):
+        table.add_column(column)
+    for hit in hits:
+        day = datetime.fromtimestamp(hit["ts"], UTC).date().isoformat()
+        table.add_row(
+            day, hit["thread_id"], str(hit["seq"]), hit["role"], str(hit["hits"]), hit["content"]
+        )
     console.print(table)
 
 

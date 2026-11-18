@@ -1,0 +1,56 @@
+[
+  {
+    "user_id": "anna",
+    "thread_id": "thr-h0000001",
+    "days_ago": 24,
+    "messages": [
+      ["user", "Our insulin pens on SHP-1001 must stay between 2 and 8 degrees. Who checks the temperature log?"],
+      ["assistant", "ColdChain Air (CAR-03) records the temperature every 10 minutes and hands over the log on delivery in Dubai."]
+    ]
+  },
+  {
+    "user_id": "anna",
+    "thread_id": "thr-h0000002",
+    "days_ago": 18,
+    "messages": [
+      ["user", "The last vaccine delivery to Riyadh waited 3 days at customs. Why?"],
+      ["assistant", "The SFDA import permit was missing. For vaccines going to Saudi Arabia, the permit has to be filed before departure."]
+    ]
+  },
+  {
+    "user_id": "bilal",
+    "thread_id": "thr-h0000003",
+    "days_ago": 15,
+    "messages": [
+      ["user", "Can the pump spare parts on SHP-1002 go by sea to Istanbul?"],
+      ["assistant", "Yes, but sea freight takes about 9 days. Rhine Freight (CAR-01) by road takes about 4."]
+    ]
+  },
+  {
+    "user_id": "anna",
+    "thread_id": "thr-h0000004",
+    "days_ago": 12,
+    "messages": [
+      ["user", "Please send all vaccine shipments by air from now on, even if it costs more per kilo."],
+      ["assistant", "Noted: vaccine shipments for Nordwind Pharma go by air with ColdChain Air (CAR-03)."]
+    ]
+  },
+  {
+    "user_id": "anna",
+    "thread_id": "thr-h0000005",
+    "days_ago": 9,
+    "messages": [
+      ["user", "Can you confirm invoice INV-2207 for 1596.00 EUR?"],
+      ["assistant", "INV-2207 covers SHP-1001: 420 kg at 3.80 EUR per kg, so 1596.00 EUR."]
+    ]
+  },
+  {
+    "user_id": "anna",
+    "thread_id": "thr-h0000006",
+    "days_ago": 0.5,
+    "messages": [
+      ["user", "Thanks for the quick help!"],
+      ["assistant", "You're welcome, Anna!"]
+    ]
+  }
+]
