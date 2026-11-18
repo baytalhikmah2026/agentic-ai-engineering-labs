@@ -68,6 +68,7 @@ from sovereign_hq.memory.vectors import ingest, make_store
 from sovereign_hq.orchestration.interleaved import InterleavedPlanner
 from sovereign_hq.orchestration.network import Network, Peer, make_tracker
 from sovereign_hq.orchestration.reflection import ReflectionLoop
+from sovereign_hq.orchestration.router import Router
 from sovereign_hq.orchestration.supervisor import Supervisor, Worker
 from sovereign_hq.orchestration.triad import Triad
 
@@ -943,6 +944,54 @@ def team_plan(goal: str) -> None:
         table.add_row(str(number), plan, cycle.action, cycle.observation[:80])
     console.print(table)
     console.print(Panel(result.answer, title="Answer", border_style="green"))
+
+
+COST_WEIGHT = {"small": 0.25, "main": 1.0}  # relative price of 1,000 tokens per model size
+
+
+@team_app.command("route")
+def team_route(
+    tasks: list[str],
+    user: Annotated[str, typer.Option("--user", "-u", help="User ID")] = "ops",
+) -> None:
+    """Triage each task by risk and send it to the small model, the main model or the checkpoint."""
+    settings = get_settings()
+    small_settings = settings.model_copy(update={"chat_model": settings.small_model})
+    small, _ = make_agent(small_settings, "dispatcher", user=user)
+    main, _ = make_agent(settings, "dispatcher", user=user)
+
+    def run_with(agent: ReActAgent) -> Worker:
+        def work(task: str) -> str:
+            result = agent.run(task)
+            if result.status == "awaiting_approval":
+                return f"Paused: waiting for human approval {result.approval_id}."
+            return result.answer
+
+        return work
+
+    paths = {
+        "low": ("small model", run_with(small)),
+        "medium": ("main model", run_with(main)),
+        "high": ("main model + approval", run_with(main)),
+    }
+    known = set(SeedData(settings.data_dir).shipments)
+    router = Router(paths, known, on_event=show_event)  # type: ignore[arg-type]
+    table = Table(title="Routing")
+    for column in ("Task", "Risk", "Path", "Answer"):
+        table.add_column(column)
+    for task in tasks:
+        routed = router.handle(task)
+        table.add_row(routed.task, routed.risk, routed.path, routed.answer[:90])
+    console.print(table)
+    used = {"small": small.llm.budget.used, "main": main.llm.budget.used}
+    actual = sum(used[size] / 1000 * COST_WEIGHT[size] for size in used)
+    all_main = sum(used.values()) / 1000 * COST_WEIGHT["main"]
+    saving = 100 * (1 - actual / all_main) if all_main else 0.0
+    console.print(
+        f"Tokens: small {used['small']}, main {used['main']}. "
+        f"Cost units: {actual:.2f} instead of {all_main:.2f} with the main model only "
+        f"({saving:.0f}% saved)."
+    )
 
 
 @app.command()
