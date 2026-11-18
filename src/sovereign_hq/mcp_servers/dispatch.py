@@ -6,13 +6,22 @@ from typing import Annotated
 
 from mcp import MCPError
 from mcp.server import MCPServer
-from mcp.server.mcpserver import AssistantMessage, Message, UserMessage
+from mcp.server.mcpserver import (
+    AcceptedElicitation,
+    AssistantMessage,
+    Elicit,
+    ElicitationResult,
+    Message,
+    Resolve,
+    UserMessage,
+)
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import INVALID_PARAMS, ToolAnnotations
 from pydantic import BaseModel, Field
 
 from sovereign_hq import __version__
 from sovereign_hq.agent.profiles import AgentProfile, load_profile
+from sovereign_hq.agent.tools import build_tools
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings
 from sovereign_hq.mcp_servers import PROJECT_URL
@@ -35,6 +44,13 @@ class Quote(BaseModel):
     insurance_eur: float
     total_eur: float
     already_booked_with: str | None
+
+
+class CarrierChoice(BaseModel):
+    """The form the person fills in when the server asks which carrier to book."""
+
+    carrier_id: str = Field(description="carrier ID from the list, e.g. CAR-04")
+    confirm: bool = Field(description="book it now?")
 
 
 def booked_carrier(state_db: Path, shipment_id: str) -> str | None:
@@ -116,19 +132,59 @@ def build_server(settings: Settings) -> MCPServer:
             already_booked_with=booked_carrier(settings.state_db, shipment_id),
         )
 
+    def allowed_carriers(shipment: dict) -> list[dict]:
+        """Every carrier for normal cargo; only cooled carriers for cold cargo."""
+        cold = shipment["temperature_controlled"] == "true"
+        return [
+            c for c in seed.carriers.values() if c["temperature_controlled"] == "true" or not cold
+        ]
+
+    def ask_for_carrier(shipment_id: str) -> Elicit[CarrierChoice]:
+        """Resolver: pause the booking and ask the person which carrier to use."""
+        shipment = seed.shipments.get(shipment_id)
+        if shipment is None:
+            raise ToolError(f"No shipment with ID {shipment_id}.")
+        weight = float(shipment["weight_kg"])
+        options = "\n".join(
+            f"- {c['carrier_id']} {c['name']}: {weight * float(c['rate_eur_per_kg']):.2f} EUR,"
+            f" {c['on_time_pct']}% on time"
+            for c in allowed_carriers(shipment)
+        )
+        return Elicit(
+            f"Which carrier should take {shipment_id} ({shipment['cargo']}, {weight:g} kg,"
+            f" {shipment['origin']} to {shipment['destination']})?\n{options}",
+            CarrierChoice,
+        )
+
+    book = build_tools(seed, settings.state_db)["book_carrier"]
+
+    @server.tool(annotations=ToolAnnotations(title="Book a carrier", destructive_hint=False))
+    def book_shipment(
+        shipment_id: ShipmentId,
+        choice: Annotated[ElicitationResult[CarrierChoice], Resolve(ask_for_carrier)],
+    ) -> str:
+        """Book a carrier for a shipment. Asks the person which carrier, and for a final yes."""
+        if not isinstance(choice, AcceptedElicitation):
+            return f"Nothing booked: the person chose to {choice.action}."
+        if not choice.data.confirm:
+            return "Nothing booked: the person did not confirm."
+        carrier_id = choice.data.carrier_id.strip().upper()
+        allowed = [c["carrier_id"] for c in allowed_carriers(seed.shipments[shipment_id])]
+        if carrier_id not in allowed:
+            offered = ", ".join(allowed)
+            raise ToolError(f"{carrier_id} is not one of the offered carriers: {offered}.")
+        answer = book.run({"shipment_id": shipment_id, "carrier_id": carrier_id})
+        if answer.startswith("Error:"):
+            raise ToolError(answer.removeprefix("Error: "))
+        return answer
+
     @server.prompt(title="Carrier plan (Dana, dispatcher)")
     def carrier_plan(shipment_id: str) -> list[Message]:
         """Plan the carrier for one shipment the way the dispatcher does."""
         shipment = shipment_or_error(shipment_id)
-        cold = shipment["temperature_controlled"] == "true"
-        carriers = [
-            row
-            for row in seed.carriers.values()
-            if row["temperature_controlled"] == "true" or not cold
-        ]
         text = frame(
             load_profile("dispatcher", settings.profiles_dir),
-            {"shipment": shipment, "allowed_carriers": carriers},
+            {"shipment": shipment, "allowed_carriers": allowed_carriers(shipment)},
             f"Recommend one carrier for {shipment['shipment_id']}. "
             "Weigh the on-time record first, then the price per kg.",
             "Recommended carrier: <carrier ID> (<name>)\n"

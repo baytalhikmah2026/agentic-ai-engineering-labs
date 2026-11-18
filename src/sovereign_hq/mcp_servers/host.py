@@ -10,6 +10,10 @@ import httpx2
 from mcp import Client, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
+from mcp.types import ElicitRequestParams, ElicitResult
+from rich.console import Console
+from rich.panel import Panel
+from rich.prompt import Confirm, FloatPrompt, IntPrompt, Prompt
 
 
 def parse_pairs(pairs: list[str]) -> dict[str, str]:
@@ -108,4 +112,28 @@ def connect_remote(url: str, token: str) -> Remote:
                 )
 
     return asyncio.run(connect())
+
+
+async def ask_in_terminal(context: object, params: ElicitRequestParams) -> ElicitResult:
+    """Elicitation callback: show the server's question and fill in its form in the terminal."""
+    console = Console()
+    schema = getattr(params, "requested_schema", None)
+    if schema is None:  # a URL request (open a web page) is not supported here
+        return ElicitResult(action="decline")
+    console.print(Panel(params.message, title="The server asks", border_style="magenta"))
+    answers: dict[str, str | int | float | bool] = {}
+    for name, field in schema.get("properties", {}).items():
+        label = f"{name} ({field.get('description', '')})"
+        kind = field.get("type")
+        if kind == "boolean":
+            answers[name] = Confirm.ask(label)
+        elif kind == "integer":
+            answers[name] = IntPrompt.ask(label)
+        elif kind == "number":
+            answers[name] = FloatPrompt.ask(label)
+        else:
+            answers[name] = Prompt.ask(label)
+    if not Confirm.ask("Send these answers to the server?"):
+        return ElicitResult(action="decline")
+    return ElicitResult(action="accept", content=answers)
 

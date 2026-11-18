@@ -37,10 +37,17 @@ def merge_tools(tools_by_server: dict[str, list[tuple[str, str]]]) -> dict[str, 
 class Aggregator:
     """Holds one MCP connection per server, each in its own background task."""
 
-    def __init__(self, names: list[str], connect_to: Callable[[str], Any], parallel: bool = True):
+    def __init__(
+        self,
+        names: list[str],
+        connect_to: Callable[[str], Any],
+        parallel: bool = True,
+        **client_options: Any,
+    ) -> None:
         self.names = names
         self.connect_to = connect_to  # server name -> what Client() accepts
         self.parallel = parallel
+        self.client_options = client_options  # for example elicitation_callback=...
         self.clients: dict[str, Client] = {}
         self.failed: dict[str, str] = {}
         self.registry: dict[str, Route] = {}
@@ -49,7 +56,7 @@ class Aggregator:
     async def _hold(self, name: str, ready: anyio.Event, closing: anyio.Event) -> None:
         """Open one connection, report it ready, keep it open until closing."""
         try:
-            async with Client(self.connect_to(name)) as client:
+            async with Client(self.connect_to(name), **self.client_options) as client:
                 self.clients[name] = client
                 ready.set()
                 await closing.wait()

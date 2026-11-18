@@ -38,6 +38,7 @@ from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.mcp_servers import SERVERS, load_server
 from sovereign_hq.mcp_servers.aggregator import Aggregator
 from sovereign_hq.mcp_servers.host import (
+    ask_in_terminal,
     connect_remote,
     get_prompt_messages,
     handshake,
@@ -737,7 +738,8 @@ def mcp_call(
         raise typer.Exit(code=1) from None
 
     async def run() -> tuple[bool, str]:
-        async with Aggregator(sorted(SERVERS), stdio_params) as hub:
+        hub = Aggregator(sorted(SERVERS), stdio_params, elicitation_callback=ask_in_terminal)
+        async with hub:
             return await hub.call(tool, arguments)
 
     is_error, text = asyncio.run(run())
