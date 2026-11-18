@@ -33,6 +33,7 @@ from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.structured import StructuredOutputError
+from sovereign_hq.mcp_servers import SERVERS, load_server
 from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
 from sovereign_hq.memory.blackboard import Blackboard, Note
 from sovereign_hq.memory.chunking import load_chunks
@@ -56,7 +57,10 @@ memory_app = typer.Typer(help="Look into the agents' memory.")
 app.add_typer(memory_app, name="memory")
 board_app = typer.Typer(help="The team blackboard shared by all agents.")
 app.add_typer(board_app, name="board")
+mcp_app = typer.Typer(help="Plug the headquarters into MCP hosts.")
+app.add_typer(mcp_app, name="mcp")
 console = Console()
+error_console = Console(stderr=True)
 
 
 @app.callback()
@@ -605,6 +609,28 @@ def serve() -> None:
     uvicorn.run(
         "sovereign_hq.api:create_app", factory=True, host=settings.api_host, port=settings.api_port
     )
+
+
+@mcp_app.command("servers")
+def mcp_servers() -> None:
+    """List the MCP servers of the headquarters."""
+    table = Table(title="MCP servers")
+    table.add_column("Name")
+    table.add_column("Module")
+    for name, module in sorted(SERVERS.items()):
+        table.add_row(name, module)
+    console.print(table)
+
+
+@mcp_app.command("serve")
+def mcp_serve(name: str) -> None:
+    """Run one MCP server over stdio for a host (nothing else may print to the screen)."""
+    try:
+        server = load_server(name, get_settings())
+    except KeyError as error:
+        error_console.print(f"[red]{error.args[0]}[/]")
+        raise typer.Exit(code=2) from None
+    server.run("stdio")
 
 
 @app.command()

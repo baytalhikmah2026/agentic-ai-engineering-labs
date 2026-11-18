@@ -10,6 +10,7 @@ dependencies = [
     "fastapi==0.163.0",
     "fastembed==0.9.1",
     "httpx==0.28.1",
+    "mcp==2.3.0",
     "networkx==3.7",
     "ollama==0.6.3",
     "pinecone==10.3.0",

@@ -1,0 +1,17 @@
+{
+  "servers": {
+    "sovereign-hq-status": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "--directory",
+        "${workspaceFolder}",
+        "run",
+        "sovereign-hq",
+        "mcp",
+        "serve",
+        "status"
+      ]
+    }
+  }
+}
