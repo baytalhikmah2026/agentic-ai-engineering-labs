@@ -32,10 +32,11 @@ def make_agent(settings: Settings):
     """Build a real agent around a FakeLLM with the given scripted replies."""
 
     def build(profile: str, replies: list[dict[str, Any]], user: str = "tester") -> ReActAgent:
+        agent_profile = load_profile(profile, settings.profiles_dir)
         return ReActAgent(
             FakeLLM(replies),  # type: ignore[arg-type]
-            build_toolbox(settings, user),
-            load_profile(profile, settings.profiles_dir),
+            build_toolbox(settings, user, agent_profile),
+            agent_profile,
             max_steps=settings.max_steps,
             approvals=ApprovalStore(settings.state_db),
             memory=CoreMemory(settings.state_db, user).render,

@@ -18,6 +18,7 @@ class AgentProfile(BaseModel):
     allowed_tools: list[str] = Field(min_length=1)
     boundaries: list[str] = Field(default_factory=list)
     style: str = ""
+    namespace: str = Field(default="", pattern=r"^([a-z_]{2,20})?$")
 
 
 def load_profile(name: str, profiles_dir: Path) -> AgentProfile:

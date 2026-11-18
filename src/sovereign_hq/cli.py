@@ -34,6 +34,7 @@ from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.structured import StructuredOutputError
 from sovereign_hq.memory.archive import ArchiveMemory, move_to_archive
+from sovereign_hq.memory.blackboard import Blackboard, Note
 from sovereign_hq.memory.chunking import load_chunks
 from sovereign_hq.memory.compress import make_compressor
 from sovereign_hq.memory.core import CoreMemory
@@ -53,6 +54,8 @@ approvals_app = typer.Typer(help="Decide on actions that wait for a human.")
 app.add_typer(approvals_app, name="approvals")
 memory_app = typer.Typer(help="Look into the agents' memory.")
 app.add_typer(memory_app, name="memory")
+board_app = typer.Typer(help="The team blackboard shared by all agents.")
+app.add_typer(board_app, name="board")
 console = Console()
 
 
@@ -121,7 +124,7 @@ def make_agent(
 
     agent = ReActAgent(
         LLM(settings, budget=token_budget),
-        build_toolbox(settings, user),
+        build_toolbox(settings, user, agent_profile),
         agent_profile,
         max_steps=settings.max_steps,
         on_event=on_event,
@@ -482,6 +485,38 @@ def memory_audit(
     if fresh is not None:
         console.print("[bold]Re-anchored:[/] a new summary was written from the raw messages.")
         show_summary(fresh)
+
+
+@board_app.command("show")
+def board_show(
+    namespace: Annotated[str | None, typer.Option(help="Only this section")] = None,
+) -> None:
+    """Show the notes on the team blackboard."""
+    table = Table(title="Team blackboard")
+    for column in ("Section", "Note", "Version", "Author", "Updated (UTC)", "Text"):
+        table.add_column(column)
+    for note in Blackboard(get_settings().redis_url).read(namespace):
+        table.add_row(
+            note.namespace, note.key, str(note.version), note.author, note.updated_at, note.value
+        )
+    console.print(table)
+
+
+@board_app.command("watch")
+def board_watch() -> None:
+    """Show every new note the moment an agent writes it (stop with Ctrl+C)."""
+
+    def show(note: Note) -> None:
+        console.print(
+            f"[bold green]{note.namespace}/{note.key}[/] v{note.version} "
+            f"by {note.author}: {note.value}"
+        )
+
+    console.print("Watching the blackboard. Press Ctrl+C to stop.")
+    try:
+        Blackboard(get_settings().redis_url).watch(show)
+    except KeyboardInterrupt:
+        console.print("Stopped watching.")
 
 
 @app.command()
