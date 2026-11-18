@@ -13,6 +13,7 @@ __pycache__/
 # Data the agents create while they run
 data/state/
 data/archive/
+data/models/
 reports/
 
 # Editor and operating-system files

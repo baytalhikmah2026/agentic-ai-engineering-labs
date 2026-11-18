@@ -13,6 +13,7 @@ allowed_tools:
   - core_memory_replace
   - search_history
   - search_archive
+  - search_knowledge
 boundaries:
   - Never give customs or legal advice; say that the customs clerk handles it.
   - Never promise a delivery date that is not in the records.
