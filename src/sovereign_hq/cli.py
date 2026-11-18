@@ -63,6 +63,7 @@ from sovereign_hq.memory.summaries import (
     summarize_thread,
 )
 from sovereign_hq.memory.vectors import ingest, make_store
+from sovereign_hq.orchestration.supervisor import Supervisor, Worker
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
 approvals_app = typer.Typer(help="Decide on actions that wait for a human.")
@@ -73,6 +74,8 @@ board_app = typer.Typer(help="The team blackboard shared by all agents.")
 app.add_typer(board_app, name="board")
 mcp_app = typer.Typer(help="Plug the headquarters into MCP hosts.")
 app.add_typer(mcp_app, name="mcp")
+team_app = typer.Typer(help="Agents working together as a team.")
+app.add_typer(team_app, name="team")
 console = Console()
 error_console = Console(stderr=True)
 
@@ -775,6 +778,46 @@ def mcp_handshake(
     table.add_row("Capabilities", ", ".join(result.capabilities))
     table.add_row("Instructions", result.instructions)
     console.print(table)
+
+
+def make_worker(settings: Settings, profile: str, user: str) -> Worker:
+    """Turn one of our agents into a worker: a task in, its final answer out."""
+    agent, _ = make_agent(settings, profile, user=user)
+
+    def work(task: str) -> str:
+        result = agent.run(task)
+        if result.status == "awaiting_approval":
+            return f"Paused: waiting for human approval {result.approval_id}."
+        return result.answer
+
+    return work
+
+
+@team_app.command("supervise")
+def team_supervise(
+    request: str,
+    user: Annotated[str, typer.Option("--user", "-u", help="User ID")] = "ops",
+) -> None:
+    """A supervisor splits the request between Dana and Omar, checks their work, asks for redos."""
+    settings = get_settings()
+    workers = {
+        "dispatcher": (
+            "Dana. Shipments, carriers, prices and bookings.",
+            make_worker(settings, "dispatcher", user),
+        ),
+        "customs_clerk": (
+            "Omar. Customs documents and checks per destination country.",
+            make_worker(settings, "customs_clerk", user),
+        ),
+    }
+    result = Supervisor(LLM(settings), workers, on_event=show_event).run(request)
+    table = Table(title="Handoffs")
+    for column in ("Worker", "Task", "Tries", "Accepted"):
+        table.add_column(column)
+    for handoff in result.handoffs:
+        table.add_row(handoff.worker, handoff.task, str(handoff.attempts), str(handoff.accepted))
+    console.print(table)
+    console.print(Panel(result.answer, title="Supervisor's answer", border_style="green"))
 
 
 @app.command()
