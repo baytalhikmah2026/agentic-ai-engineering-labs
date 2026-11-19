@@ -22,6 +22,7 @@ from sovereign_hq.commerce.models import (
     IntentMandate,
     PaymentMandate,
 )
+from sovereign_hq.commerce.passkey import ApprovalError, PaymentApprover, SoftwareAuthenticator
 from sovereign_hq.commerce.payments import (
     STEPS,
     MockProcessor,
@@ -29,7 +30,14 @@ from sovereign_hq.commerce.payments import (
     build_payment_mandate,
 )
 from sovereign_hq.commerce.policy import PaymentContext, PaymentPolicy, decide, history_facts
-from sovereign_hq.commerce.signing import SignatureError, party_key, public_part, sign, verify
+from sovereign_hq.commerce.signing import (
+    SignatureError,
+    mandate_hash,
+    party_key,
+    public_part,
+    sign,
+    verify,
+)
 from sovereign_hq.commerce.stablecoin import TestEuroChain
 from sovereign_hq.core.settings import get_settings
 
@@ -387,3 +395,39 @@ def commerce_check_payment(
     console.print(f"[{colour}]{decision.outcome.upper()}[/] (risk score {decision.score} of 100)")
     for reason in decision.reasons:
         console.print(f"- {reason}", markup=False)
+
+
+def passkey_parts() -> tuple[SoftwareAuthenticator, PaymentApprover]:
+    """Dana's phone (a software passkey) and Caravan's approval server, each with its own file."""
+    phone = SoftwareAuthenticator(folder() / "passkey_phone.json")
+    return phone, PaymentApprover(folder() / "passkey_server.json")
+
+
+@commerce_app.command("passkey-register")
+def commerce_passkey_register() -> None:
+    """Once: Dana creates a passkey on her phone, and Caravan's server records its public key."""
+    phone, server = passkey_parts()
+    server.finish_registration(phone.register(server.start_registration()))
+    console.print("Dana's passkey is registered with Caravan's payment site.")
+    console.print(f"Credential {server.state['passkey']['credential_id']}, signature counter 0.")
+
+
+@commerce_app.command("approve-payment")
+def commerce_approve_payment(
+    fingerprint: Annotated[bool, typer.Option(help="Does Dana's fingerprint match?")] = True,
+) -> None:
+    """Ask Dana to approve the saved chain's payment with her passkey and fingerprint."""
+    chain = MandateChain.model_validate_json((folder() / "chain.json").read_text(encoding="utf-8"))
+    contents = chain.payment.payment_mandate_contents
+    amount = contents.payment_details_total.amount
+    phone, server = passkey_parts()
+    try:
+        challenge = server.start_approval(mandate_hash(contents))
+        console.print(f"Dana's phone asks: approve {amount.value:.2f} {amount.currency} to "
+                      f"{contents.merchant_agent} ({contents.payment_mandate_id})?")
+        answer = phone.approve(challenge, fingerprint_ok=fingerprint)
+        counter = server.finish_approval(mandate_hash(contents), answer)
+    except ApprovalError as error:
+        console.print(f"[red]Not approved[/]: {error}")
+        raise typer.Exit(code=1) from None
+    console.print(f"[green]Approved[/] by Dana's fingerprint (signature counter {counter}).")
