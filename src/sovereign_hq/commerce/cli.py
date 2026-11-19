@@ -28,6 +28,7 @@ from sovereign_hq.commerce.payments import (
     PaymentError,
     build_payment_mandate,
 )
+from sovereign_hq.commerce.policy import PaymentContext, PaymentPolicy, decide, history_facts
 from sovereign_hq.commerce.signing import SignatureError, party_key, public_part, sign, verify
 from sovereign_hq.commerce.stablecoin import TestEuroChain
 from sovereign_hq.core.settings import get_settings
@@ -356,3 +357,33 @@ def commerce_dispute_check(
     console.print("[green]The evidence holds:[/] every signature and link, at payment time.")
     for line in summary(bundle):
         console.print(line, markup=False)
+
+
+@commerce_app.command("check-payment")
+def commerce_check_payment(
+    present: Annotated[bool, typer.Option(help="Is Dana there to confirm?")] = True,
+) -> None:
+    """The policy enforcement point: decide allow, review or block for the saved chain's payment."""
+    chain = MandateChain.model_validate_json((folder() / "chain.json").read_text(encoding="utf-8"))
+    dana = public_part(party_key(folder(), USER))
+    problems = verify_chain(chain, dana, public_part(party_key(folder(), MERCHANT)))
+    contents = chain.payment.payment_mandate_contents
+    now = datetime.now(UTC)
+    seen, recent = history_facts(processor().payments, contents.merchant_agent, now)
+    context = PaymentContext(
+        merchant=contents.merchant_agent,
+        amount=contents.payment_details_total.amount.value,
+        currency=contents.payment_details_total.amount.currency,
+        chain_problems=problems,
+        human_present=present,
+        merchant_seen_before=seen,
+        payments_last_hour=recent,
+        hour_utc=now.hour,
+    )
+    decision = decide(context, PaymentPolicy.load())
+    colour = {"allow": "green", "review": "yellow", "block": "red"}[decision.outcome]
+    amount = f"{context.amount:.2f} {context.currency}"
+    console.print(f"Payment {contents.payment_mandate_id}, {amount} to {context.merchant}:")
+    console.print(f"[{colour}]{decision.outcome.upper()}[/] (risk score {decision.score} of 100)")
+    for reason in decision.reasons:
+        console.print(f"- {reason}", markup=False)
