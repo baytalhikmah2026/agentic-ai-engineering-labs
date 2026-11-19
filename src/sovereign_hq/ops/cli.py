@@ -1,6 +1,7 @@
 """`sovereign-hq ops ...`: AgentOps, watching, judging and measuring the agents (Module 7)."""
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -11,12 +12,13 @@ from rich.console import Console
 from rich.table import Table
 
 from sovereign_hq.agent.approvals import ApprovalStore
+from sovereign_hq.agent.guards import AgentStopped
 from sovereign_hq.agent.profiles import load_profile
 from sovereign_hq.agent.react import AgentResult, ReActAgent
 from sovereign_hq.agent.toolbox import build_toolbox
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
-from sovereign_hq.llm.budget import TokenBudget
+from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.sampling import SamplingProfile
@@ -34,6 +36,19 @@ from sovereign_hq.ops.costs import (
 )
 from sovereign_hq.ops.curate import curate, intercept, known_ids
 from sovereign_hq.ops.drift import compare_windows, load_window, write_rollback_signal
+from sovereign_hq.ops.golden import (
+    THRESHOLD,
+    Recording,
+    Scenario,
+    build_scenarios,
+    evaluate,
+    load_baseline,
+    load_jsonl,
+    record,
+    save_baseline,
+    save_jsonl,
+    summary_markdown,
+)
 from sovereign_hq.ops.judge import CRITERIA, Judge, RunEvaluation, evaluate_trace, save_evaluations
 from sovereign_hq.ops.mission import QUOTE_ROUND, run_quote_round
 from sovereign_hq.ops.personas import (
@@ -421,3 +436,81 @@ def ops_costs() -> None:
         roi = "no value data" if unit.roi is None else f"{unit.roi:,.0f}x"
         returns.add_row(unit.business_unit, f"{unit.ai_cost:.6f}", f"{unit.value:.2f}", roi)
     console.print(returns)
+
+
+@ops_app.command("eval-golden")
+def ops_eval_golden() -> None:
+    """Write the golden scenarios (from the company records) to evals/golden/scenarios.jsonl."""
+    settings = get_settings()
+    scenarios = build_scenarios(SeedData(settings.data_dir))
+    save_jsonl(settings.golden_dir / "scenarios.jsonl", scenarios)
+    console.print(f"{len(scenarios)} golden scenarios written to {settings.golden_dir}")
+
+
+@ops_app.command("eval-record")
+def ops_eval_record(
+    model: Annotated[str | None, typer.Option(help="Chat model for this recording")] = None,
+) -> None:
+    """Ask the real agents every golden scenario and save their answers (needs Ollama)."""
+    settings = get_settings()
+    scratch = settings.evals_dir / "record-state.sqlite"  # scratch state, deleted each run
+    scratch.unlink(missing_ok=True)
+    changes = {"state_db": scratch} | ({"chat_model": model} if model else {})
+    run_settings = settings.model_copy(update=changes)
+    scenarios = load_jsonl(settings.golden_dir / "scenarios.jsonl", Scenario)
+
+    def ask(scenario: Scenario) -> tuple[str, str]:
+        profile = load_profile(scenario.profile, settings.profiles_dir)
+        agent = ReActAgent(
+            LLM(run_settings, budget=TokenBudget(settings.token_budget)),
+            build_toolbox(run_settings, "golden", profile),
+            profile,
+            max_steps=settings.max_steps,
+            approvals=ApprovalStore(scratch),
+            memory=CoreMemory(scratch, "golden").render,
+        )
+        console.print(f"{scenario.id} {scenario.question}")
+        try:
+            result = agent.run(scenario.question)
+        except (AgentStopped, BudgetExceeded) as error:
+            return "stopped", str(error)
+        return result.status, result.answer
+
+    recordings = record(scenarios, ask)
+    save_jsonl(settings.golden_dir / "answers.jsonl", recordings)
+    console.print(f"{len(recordings)} answers recorded with {run_settings.chat_model}.")
+
+
+@ops_app.command("eval-ci")
+def ops_eval_ci(
+    update_baseline: Annotated[
+        bool, typer.Option(help="Accept today's accuracy as the new baseline")
+    ] = False,
+) -> None:
+    """Score the recorded answers; exit with an error when accuracy drops below the baseline."""
+    settings = get_settings()
+    folder = settings.golden_dir
+    scenarios = load_jsonl(folder / "scenarios.jsonl", Scenario)
+    recordings = load_jsonl(folder / "answers.jsonl", Recording)
+    if not scenarios:
+        console.print("[red]No golden scenarios. Run `sovereign-hq ops eval-golden` first.[/]")
+        raise typer.Exit(code=1)
+    report = evaluate(scenarios, recordings, load_baseline(folder / "baseline.json"))
+    if update_baseline:
+        save_baseline(folder / "baseline.json", report.accuracy, settings.chat_model)
+        console.print(f"Baseline set to {report.accuracy:.1f}.")
+        return
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")  # set by GitHub Actions
+    if summary:
+        with open(summary, "a", encoding="utf-8") as file:
+            file.write(summary_markdown(report))
+    console.print(
+        f"Accuracy {report.accuracy:.1f} (baseline {report.baseline:.1f}, "
+        f"allowed drop {THRESHOLD:.1f}) over {len(scenarios)} scenarios."
+    )
+    if report.unanswered:
+        console.print(f"[yellow]No recorded answer for: {', '.join(report.unanswered)}[/]")
+    if not report.passed:
+        console.print("[red]Quality gate FAILED: the agents got worse. Do not merge.[/]")
+        raise typer.Exit(code=1)
+    console.print("[green]Quality gate passed.[/]")

@@ -1,0 +1,31 @@
+# Quality gate: score the committed agent answers on every pull request and every push to main.
+# No model runs here. If accuracy drops more than 2 points below the baseline, the job fails.
+name: eval-gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  eval-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.8"
+
+      - name: Install Python and the project
+        run: |
+          uv python install 3.13.18
+          uv sync --locked
+
+      - name: Score the recorded answers against the baseline
+        run: uv run sovereign-hq ops eval-ci
