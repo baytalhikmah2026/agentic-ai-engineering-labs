@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     max_cost_per_task: float = Field(default=0.01, ge=0)
     booking_margin: float = Field(default=0.12, ge=0, le=1)
     golden_dir: Path = Path("evals/golden")
+    clusters_dir: Path = Path("reports/clusters")
 
 
 @lru_cache

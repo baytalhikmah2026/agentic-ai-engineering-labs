@@ -25,6 +25,17 @@ from sovereign_hq.llm.sampling import SamplingProfile
 from sovereign_hq.memory.core import CoreMemory
 from sovereign_hq.ops.annotate import AnnotationQueue
 from sovereign_hq.ops.annotate_web import annotation_app
+from sovereign_hq.ops.clusters import (
+    NOISE,
+    failure_text,
+    find_groups,
+    last_run,
+    make_clusters,
+    normalise,
+    save_run,
+    summarize,
+    trends,
+)
 from sovereign_hq.ops.costs import (
     CostMeter,
     PricedLLM,
@@ -34,7 +45,7 @@ from sovereign_hq.ops.costs import (
     task_costs,
     unit_returns,
 )
-from sovereign_hq.ops.curate import curate, intercept, known_ids
+from sovereign_hq.ops.curate import curate, intercept, known_ids, mask
 from sovereign_hq.ops.drift import compare_windows, load_window, write_rollback_signal
 from sovereign_hq.ops.golden import (
     THRESHOLD,
@@ -514,3 +525,53 @@ def ops_eval_ci(
         console.print("[red]Quality gate FAILED: the agents got worse. Do not merge.[/]")
         raise typer.Exit(code=1)
     console.print("[green]Quality gate passed.[/]")
+
+
+@ops_app.command("clusters")
+def ops_clusters(
+    method: Annotated[str, typer.Option(help="hdbscan (finds the groups) or kmeans")] = "hdbscan",
+    k: Annotated[int, typer.Option(min=2, max=20, help="Number of groups for kmeans")] = 5,
+    report: Annotated[bool, typer.Option(help="Let the model write a bug report per group")] = True,
+) -> None:
+    """Group the silent failures by meaning, write one bug report per group, show the trend."""
+    if method not in ("hdbscan", "kmeans"):
+        console.print("[red]--method is hdbscan or kmeans.[/]")
+        raise typer.Exit(code=1)
+    settings = get_settings()
+    shipments = SeedData(settings.data_dir).shipments.values()
+    redactor = Redactor(sorted({row["customer"] for row in shipments}))
+    found = intercept(settings.sim_dir, settings.evals_dir)
+    failures = [mask(failure, redactor) for failure in found]  # no customer data leaves this step
+    if len(failures) < 3:
+        console.print("Fewer than 3 failures to group. Run `sovereign-hq ops simulate` first.")
+        return
+    matrix = normalise(Embedder(settings).embed([failure_text(failure) for failure in failures]))
+    labels = find_groups(matrix, method, k)
+    clusters = make_clusters(failures, matrix, labels)
+    if report:
+        llm = LLM(settings)
+        for cluster in clusters:
+            cluster.report = summarize(llm, cluster)
+    rows, gone = trends(clusters, last_run(settings.clusters_dir))
+    if method == "hdbscan" and report:  # only full runs become the history the trend compares with
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        save_run(settings.clusters_dir / f"clusters-{stamp}.json", clusters)
+    table = Table(title=f"{len(failures)} failures in {len(clusters)} groups ({method})")
+    for column in ("Group", "Size", "Trend", "Severity", "Bug report"):
+        table.add_column(column)
+    for number, (cluster, trend) in enumerate(zip(clusters, rows, strict=True), start=1):
+        severity = cluster.report.severity if cluster.report else "-"
+        change = trend.change
+        if change in ("growing", "shrinking"):
+            change += f" ({trend.before} → {trend.size})"
+        table.add_row(str(number), str(trend.size), change, severity, cluster.title)
+    console.print(table)
+    console.print(f"{int((labels == NOISE).sum())} failures fit no group (noise).")
+    if gone:
+        console.print(f"Gone since the last run: {', '.join(gone)}")
+    for number, cluster in enumerate(clusters, start=1):
+        if cluster.report:
+            console.print(f"\n[bold]{number}. {cluster.report.title}[/]")
+            console.print(f"Symptom: {cluster.report.symptom}")
+            console.print(f"Likely cause: {cluster.report.likely_cause}")
+            console.print(f"Suggested fix: {cluster.report.suggested_fix}")
