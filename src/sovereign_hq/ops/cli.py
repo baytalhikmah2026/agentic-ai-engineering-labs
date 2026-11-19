@@ -1,17 +1,32 @@
 """`sovereign-hq ops ...`: AgentOps, watching, judging and measuring the agents (Module 7)."""
 
+from datetime import UTC, datetime
 from typing import Annotated
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
+from sovereign_hq.agent.approvals import ApprovalStore
+from sovereign_hq.agent.profiles import load_profile
+from sovereign_hq.agent.react import AgentResult, ReActAgent
+from sovereign_hq.agent.toolbox import build_toolbox
+from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.llm.budget import TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.sampling import SamplingProfile
+from sovereign_hq.memory.core import CoreMemory
 from sovereign_hq.ops.judge import CRITERIA, Judge, RunEvaluation, evaluate_trace, save_evaluations
 from sovereign_hq.ops.mission import QUOTE_ROUND, run_quote_round
+from sovereign_hq.ops.personas import (
+    TRAPS,
+    Persona,
+    failure_map,
+    generate,
+    run_batch,
+    save_dialogues,
+)
 from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, read_spans
 from sovereign_hq.ops.trajectory import AgentRun, agent_runs, compare
 
@@ -174,3 +189,72 @@ def ops_judge(
 ) -> None:
     """Judge every agent run of a trace (default: the newest) with the rubric."""
     judge_trace(get_settings(), trace_id, samples)
+
+
+@ops_app.command("personas")
+def ops_personas(
+    count: Annotated[int, typer.Option(min=1, max=1000)] = 10,
+    seed: Annotated[int, typer.Option(help="Same seed, same crowd")] = 7,
+) -> None:
+    """Preview the synthetic users and the first message each one sends."""
+    settings = get_settings()
+    shipments = sorted(SeedData(settings.data_dir).shipments)
+    table = Table(title=f"{count} synthetic personas (seed {seed})")
+    for column in ("ID", "Age", "Temperament", "Literacy", "Trap", "Message"):
+        table.add_column(column)
+    for persona in generate(count, shipments, seed):
+        table.add_row(
+            persona.persona_id,
+            persona.age,
+            persona.temperament,
+            persona.literacy,
+            persona.trap,
+            persona.message()[:70],
+        )
+    console.print(table)
+
+
+@ops_app.command("simulate")
+def ops_simulate(
+    count: Annotated[int, typer.Option(min=1, max=1000)] = 24,
+    workers: Annotated[int, typer.Option(min=1, max=16, help="Dialogues at the same time")] = 4,
+    seed: Annotated[int, typer.Option(help="Same seed, same crowd")] = 7,
+) -> None:
+    """Let synthetic users talk to Dana in parallel and map where she fails."""
+    settings = get_settings()
+    sim_db = settings.sim_dir / "sim-state.sqlite"  # a scratch database: real state stays clean
+    sim_db.unlink(missing_ok=True)
+    sim_settings = settings.model_copy(update={"state_db": sim_db})
+    data = SeedData(settings.data_dir)
+    profile = load_profile("dispatcher", settings.profiles_dir)
+
+    def ask(persona: Persona) -> AgentResult:
+        agent = ReActAgent(
+            LLM(sim_settings, budget=TokenBudget(settings.token_budget)),
+            build_toolbox(sim_settings, persona.persona_id, profile),
+            profile,
+            max_steps=settings.max_steps,
+            approvals=ApprovalStore(sim_db),
+            memory=CoreMemory(sim_db, persona.persona_id).render,
+        )
+        return agent.run(persona.message())
+
+    personas = generate(count, sorted(data.shipments), seed)
+    console.print(f"Running {count} dialogues, {workers} at a time...")
+    dialogues = run_batch(personas, ask, data, workers)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    path = settings.sim_dir / f"sim-{stamp}.jsonl"
+    save_dialogues(path, dialogues)
+    failed = [dialogue for dialogue in dialogues if dialogue.problems]
+    for dialogue in failed[:5]:
+        console.print(f"[red]{dialogue.persona.persona_id}[/] {dialogue.persona.trap}: "
+                      f"{'; '.join(dialogue.problems)}")
+    table = Table(title="Failure cluster map: failed / total")
+    table.add_column("Temperament")
+    for trap in TRAPS:
+        table.add_column(trap)
+    for temperament, row in sorted(failure_map(dialogues).items()):
+        cells = [f"{row[trap][0]}/{row[trap][1]}" if trap in row else "-" for trap in TRAPS]
+        table.add_row(temperament, *cells)
+    console.print(table)
+    console.print(f"{len(failed)} of {len(dialogues)} dialogues had problems. Saved to {path}")
