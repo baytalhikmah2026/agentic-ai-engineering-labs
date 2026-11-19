@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     judge_model: str = Field(default="qwen3.5:4b", min_length=3)
     evals_dir: Path = Path("reports/evals")
     sim_dir: Path = Path("reports/sim")
+    drift_dir: Path = Path("reports/drift")
 
 
 @lru_cache
