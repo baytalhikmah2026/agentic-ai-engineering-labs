@@ -9,6 +9,7 @@ from rich.console import Console
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.trust.attestation import TrustPolicy, Verdict, Verifier, make_quote
 from sovereign_hq.trust.enclave import Enclave, SealError
+from sovereign_hq.trust.gpu import SimulatedGPU
 from sovereign_hq.trust.hardware import SimulatedCPU
 from sovereign_hq.trust.workload import quote_price
 
@@ -73,10 +74,17 @@ def show_verdict(verdict: Verdict) -> None:
 
 
 @trust_app.command("enroll")
-def trust_enroll() -> None:
+def trust_enroll(
+    gpu: Annotated[bool, typer.Option(help="Also trust this computer's GPU")] = False,
+) -> None:
     """As the owner: trust this computer's chip and approve the current pricing code."""
     enclave = pricing_enclave()
     policy = TrustPolicy.load(policy_path())
+    if gpu:
+        gpu_key = SimulatedGPU(enclave.cpu.trust_dir).gpu_key()
+        if gpu_key not in policy.trusted_gpus:
+            policy.trusted_gpus.append(gpu_key)
+        console.print(f"Trusted GPU {gpu_key[:16]}...")
     if enclave.cpu.platform_key() not in policy.trusted_platforms:
         policy.trusted_platforms.append(enclave.cpu.platform_key())
     allowed = policy.allowed_measurements.setdefault(enclave.name, [])
@@ -91,12 +99,21 @@ def trust_enroll() -> None:
 @trust_app.command("attest")
 def trust_attest(
     replay: Annotated[bool, typer.Option(help="Also send the same quote a second time")] = False,
+    gpu: Annotated[bool, typer.Option(help="Attest the CPU and the GPU together")] = False,
 ) -> None:
     """Challenge the pricing enclave, let the chip sign a quote, and verify it."""
     verifier = Verifier(TrustPolicy.load(policy_path()))
     nonce = verifier.challenge()
     console.print(f"Verifier challenge (nonce): {nonce}")
-    quote = make_quote(pricing_enclave(), nonce)
+    enclave = pricing_enclave()
+    if gpu:
+        evidence = SimulatedGPU(enclave.cpu.trust_dir).evidence(nonce)
+        console.print_json(evidence.model_dump_json())
+        quote = make_quote(enclave, nonce, report_data=evidence.digest())
+        console.print_json(quote.model_dump_json())
+        show_verdict(verifier.verify_composite(quote, evidence))
+        return
+    quote = make_quote(enclave, nonce)
     console.print_json(quote.model_dump_json())
     show_verdict(verifier.verify(quote))
     if replay:

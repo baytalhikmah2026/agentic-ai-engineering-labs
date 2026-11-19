@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from pydantic import BaseModel, Field
 
 from sovereign_hq.trust.enclave import Enclave
+from sovereign_hq.trust.gpu import GpuEvidence
 
 
 class Quote(BaseModel):
@@ -51,6 +52,8 @@ class TrustPolicy(BaseModel):
     trusted_platforms: list[str] = Field(default_factory=list)
     allowed_measurements: dict[str, list[str]] = Field(default_factory=dict)
     max_age_s: float = Field(default=60, gt=0, le=3600)
+    trusted_gpus: list[str] = Field(default_factory=list)
+    gpu_architectures: list[str] = Field(default_factory=lambda: ["hopper", "blackwell"])
 
     @classmethod
     def load(cls, path: Path) -> Self:
@@ -96,4 +99,28 @@ class Verifier:
             reasons.append("nonce: unknown or already used (a replay?)")
         elif time.time() - issued > self.policy.max_age_s:
             reasons.append("nonce: too old")
+        return Verdict(ok=not reasons, reasons=reasons or ["all checks passed"])
+
+    def verify_composite(self, quote: Quote, gpu: GpuEvidence) -> Verdict:
+        """CPU and GPU together: both genuine, same challenge, and the CPU quote binds the GPU."""
+        reasons = [reason for reason in self.verify(quote).reasons if reason != "all checks passed"]
+        try:
+            public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(gpu.gpu_key))
+            public.verify(bytes.fromhex(gpu.signature), gpu.body())
+        except (InvalidSignature, ValueError):
+            reasons.append("gpu signature: the report was not signed by this GPU key")
+        if gpu.gpu_key not in self.policy.trusted_gpus:
+            reasons.append("gpu: not a trusted GPU")
+        if gpu.nonce != quote.nonce:
+            reasons.append("gpu nonce: does not answer this challenge")
+        if quote.report_data != gpu.digest():
+            reasons.append("binding: the CPU quote does not vouch for this GPU report")
+        if gpu.architecture not in self.policy.gpu_architectures:
+            reasons.append(f"gpu: architecture '{gpu.architecture}' is not allowed")
+        if gpu.cc_mode != "on":
+            reasons.append("gpu: confidential-computing mode is off")
+        if gpu.debug:
+            reasons.append("gpu: debug mode is on")
+        if not gpu.measurements_match:
+            reasons.append("gpu: firmware measurements differ from the reference values")
         return Verdict(ok=not reasons, reasons=reasons or ["all checks passed"])
