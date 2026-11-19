@@ -29,6 +29,16 @@ class SimulatedCPU:
         """The chip's public attestation key (hex): the part a verifier may know and pin."""
         return self.attestation_key.public_key().public_bytes_raw().hex()
 
+    def counter(self, name: str) -> int:
+        """A monotonic counter: a number the chip only ever lets go up (like a TPM NV counter)."""
+        path = self.trust_dir / f"counter_{name}"
+        return int(path.read_text(encoding="utf-8")) if path.exists() else 0
+
+    def increment(self, name: str) -> int:
+        value = self.counter(name) + 1
+        (self.trust_dir / f"counter_{name}").write_text(str(value), encoding="utf-8")
+        return value
+
     def _fuse(self, name: str) -> bytes:
         path = self.trust_dir / name
         if not path.exists():

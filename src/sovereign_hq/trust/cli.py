@@ -14,6 +14,7 @@ from sovereign_hq.trust.broker import EnclaveKeyClient, KeyBroker, KeyRefused
 from sovereign_hq.trust.enclave import Enclave, SealError
 from sovereign_hq.trust.gpu import SimulatedGPU
 from sovereign_hq.trust.hardware import SimulatedCPU
+from sovereign_hq.trust.state import RollbackError, SealedState
 from sovereign_hq.trust.workload import quote_price
 
 trust_app = typer.Typer(help="Confidential computing: enclaves, attestation and keys (simulated).")
@@ -222,3 +223,39 @@ def trust_zk_verify() -> None:
         console.print(f"[green]VALID[/]: the pricing agent vouches for: {record['statement']}")
     else:
         console.print("[red]INVALID[/]: this proof does not match the claim and the agent's key")
+
+
+def discount_state() -> SealedState:
+    """The pricing agent's discount budget: sealed, and versioned by the chip's counter."""
+    enclave = pricing_enclave()
+    return SealedState(enclave, "discount", enclave.cpu.trust_dir / "discount.sealed")
+
+
+@trust_app.command("budget-init")
+def trust_budget_init(
+    euros: Annotated[int, typer.Argument(min=1, max=100_000, help="Discount budget in EUR")],
+) -> None:
+    """Give the pricing agent a discount budget, kept as sealed, versioned state."""
+    version = discount_state().save({"left": euros})
+    console.print(f"Discount budget set to {euros} EUR (version {version}).")
+
+
+@trust_app.command("discount")
+def trust_discount(
+    euros: Annotated[int, typer.Argument(min=1, help="Discount to grant in EUR")],
+) -> None:
+    """Grant a discount from the budget: load, check, subtract, save."""
+    state = discount_state()
+    try:
+        left = state.load()["left"]
+    except FileNotFoundError:
+        console.print("[red]No budget yet. Run: sovereign-hq trust budget-init 500[/]")
+        raise typer.Exit(code=1) from None
+    except (RollbackError, SealError) as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from None
+    if euros > left:
+        console.print(f"[red]Refused: only {left} EUR left.[/]")
+        raise typer.Exit(code=1)
+    version = state.save({"left": left - euros})
+    console.print(f"Granted {euros} EUR. {left - euros} EUR left (version {version}).")
