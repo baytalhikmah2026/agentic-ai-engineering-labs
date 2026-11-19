@@ -8,6 +8,7 @@ from rich.console import Console
 
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.trust.attestation import TrustPolicy, Verdict, Verifier, make_quote
+from sovereign_hq.trust.broker import EnclaveKeyClient, KeyBroker, KeyRefused
 from sovereign_hq.trust.enclave import Enclave, SealError
 from sovereign_hq.trust.gpu import SimulatedGPU
 from sovereign_hq.trust.hardware import SimulatedCPU
@@ -119,3 +120,52 @@ def trust_attest(
     if replay:
         console.print("Sending the very same quote again...")
         show_verdict(verifier.verify(quote))
+
+
+def vault_dir() -> Path:
+    """The key broker's vault. In real life it lives on the owner's server, not here."""
+    return get_settings().trust_dir / "vault"
+
+
+@trust_app.command("secret-put")
+def trust_secret_put(
+    name: Annotated[str, typer.Argument(help="Secret name, e.g. margin")],
+    value: Annotated[str, typer.Argument(help="The secret value")],
+    for_enclave: Annotated[str, typer.Option("--for", help="Enclave allowed")] = "pricing",
+) -> None:
+    """As the owner: put a secret in the key broker's vault, for one enclave only."""
+    policy = TrustPolicy.load(policy_path())
+    try:
+        KeyBroker(Verifier(policy), vault_dir()).store(name, value.encode())
+    except ValueError as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from None
+    allowed = policy.release_rules.setdefault(name, [])
+    if for_enclave not in allowed:
+        allowed.append(for_enclave)
+    policy.save(policy_path())
+    console.print(f"Stored '{name}' in the vault. Release rule: {name} -> {', '.join(allowed)}")
+
+
+@trust_app.command("fetch")
+def trust_fetch(name: Annotated[str, typer.Argument(help="Secret name, e.g. margin")]) -> None:
+    """Inside the pricing enclave: attest to the key broker, receive the secret, seal it here."""
+    enclave = pricing_enclave()
+    verifier = Verifier(TrustPolicy.load(policy_path()))
+    client = EnclaveKeyClient(enclave)
+    try:
+        request = client.request(name, verifier.challenge())
+        wrapped = KeyBroker(verifier, vault_dir()).release(request)
+    except KeyRefused as refused:
+        console.print("[red]The key broker refused:[/]")
+        for reason in refused.reasons:
+            console.print(f"- {reason}")
+        raise typer.Exit(code=1) from None
+    except ValueError:
+        console.print("[red]Secret names use lowercase letters, digits and hyphens.[/]")
+        raise typer.Exit(code=1) from None
+    size = len(wrapped.ciphertext) // 2
+    console.print(f"Received '{name}', wrapped for this enclave only ({size} bytes).")
+    path = enclave.cpu.trust_dir / f"{name}.sealed"
+    path.write_bytes(enclave.seal(client.open(wrapped)))
+    console.print(f"Opened it inside the enclave and sealed it into {path}")

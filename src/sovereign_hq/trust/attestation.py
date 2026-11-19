@@ -54,6 +54,7 @@ class TrustPolicy(BaseModel):
     max_age_s: float = Field(default=60, gt=0, le=3600)
     trusted_gpus: list[str] = Field(default_factory=list)
     gpu_architectures: list[str] = Field(default_factory=lambda: ["hopper", "blackwell"])
+    release_rules: dict[str, list[str]] = Field(default_factory=dict)  # secret -> enclaves
 
     @classmethod
     def load(cls, path: Path) -> Self:
