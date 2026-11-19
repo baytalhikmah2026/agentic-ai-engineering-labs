@@ -1,0 +1,58 @@
+"""`sovereign-hq commerce ...`: agentic commerce with AP2 mandates (test money only)."""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+
+from sovereign_hq.commerce.models import INTENT_MANDATE_DATA_KEY, IntentMandate
+from sovereign_hq.commerce.signing import SignatureError, party_key, public_part, sign, verify
+from sovereign_hq.core.settings import get_settings
+
+commerce_app = typer.Typer(help="Agentic commerce with AP2 mandates (test money only).")
+console = Console()
+USER = "dana"  # Caravan's logistics manager, who gives the procurement agent its instructions
+
+
+def folder() -> Path:
+    return get_settings().commerce_dir
+
+
+@commerce_app.command("intent")
+def commerce_intent(
+    description: Annotated[str, typer.Argument(help="What the agent may buy, in plain words")],
+    merchant: Annotated[list[str] | None, typer.Option(help="Allowed merchant")] = None,
+    hours: Annotated[int, typer.Option(min=1, max=720, help="Hours until it expires")] = 24,
+) -> None:
+    """As Dana: sign an intent mandate that tells the procurement agent what it may buy."""
+    expiry = (datetime.now(UTC) + timedelta(hours=hours)).isoformat(timespec="seconds")
+    mandate = IntentMandate(
+        natural_language_description=description, merchants=merchant, intent_expiry=expiry
+    )
+    token = sign(mandate, party_key(folder(), USER), USER, INTENT_MANDATE_DATA_KEY)
+    (folder() / "intent.jws").write_text(token, encoding="utf-8")
+    console.print(f"Dana signed the intent mandate ({len(token)} characters).")
+    console.print(f"It is valid until {expiry}.")
+    console.print(f"Saved in {folder() / 'intent.jws'}")
+
+
+@commerce_app.command("show-intent")
+def commerce_show_intent() -> None:
+    """As the agent (or anyone): check Dana's signature and show what was really authorised."""
+    path = folder() / "intent.jws"
+    if not path.exists():
+        console.print("[red]No intent yet. Run: sovereign-hq commerce intent \"...\"[/]")
+        raise typer.Exit(code=1)
+    key = public_part(party_key(folder(), USER))
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+        mandate = verify(token, key, IntentMandate, INTENT_MANDATE_DATA_KEY)
+    except SignatureError as error:
+        console.print(f"[red]REJECTED[/]: {error}")
+        raise typer.Exit(code=1) from None
+    console.print("[green]Signed by Dana[/]. The agent may act on exactly this:")
+    console.print_json(mandate.model_dump_json())
+    if mandate.expired():
+        console.print("[red]But it has expired: the agent must not use it any more.[/]")
