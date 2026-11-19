@@ -9,7 +9,17 @@ from rich.console import Console
 from rich.table import Table
 
 from sovereign_hq.commerce.merchant import MERCHANT, build_cart, check_cart
-from sovereign_hq.commerce.models import INTENT_MANDATE_DATA_KEY, CartMandate, IntentMandate
+from sovereign_hq.commerce.models import (
+    INTENT_MANDATE_DATA_KEY,
+    CartMandate,
+    IntentMandate,
+)
+from sovereign_hq.commerce.payments import (
+    STEPS,
+    MockProcessor,
+    PaymentError,
+    build_payment_mandate,
+)
 from sovereign_hq.commerce.signing import SignatureError, party_key, public_part, sign, verify
 from sovereign_hq.core.settings import get_settings
 
@@ -92,3 +102,65 @@ def commerce_show_cart() -> None:
         table.add_row(item.label, f"{item.amount.value:.2f} {item.amount.currency}")
     console.print(table)
     console.print(f"[green]Signed by {claims['iss']}[/] (cart_hash {claims['cart_hash'][:12]}...).")
+
+
+def processor() -> MockProcessor:
+    return MockProcessor(folder() / "processor.json")
+
+
+@commerce_app.command("pay")
+def commerce_pay() -> None:
+    """As Dana: authorise paying the current cart; the mock processor checks and authorises."""
+    cart = CartMandate.model_validate_json((folder() / "cart.json").read_text(encoding="utf-8"))
+    mandate = build_payment_mandate(cart, party_key(folder(), USER), USER)
+    path = folder() / "payment_mandate.json"
+    path.write_text(mandate.model_dump_json(indent=2), encoding="utf-8")
+    contents = mandate.payment_mandate_contents
+    dana = public_part(party_key(folder(), USER))
+    nordfreight = public_part(party_key(folder(), MERCHANT))
+    try:
+        payment = processor().authorize(mandate, cart, dana, nordfreight)
+    except PaymentError as error:
+        console.print("[red]The processor refused:[/]")
+        for reason in error.reasons:
+            console.print(f"- {reason}")
+        raise typer.Exit(code=1) from None
+    amount = f"{payment['amount']:.2f} {payment['currency']}"
+    console.print(f"Dana signed payment mandate {contents.payment_mandate_id}.")
+    console.print(f"[green]Authorised[/] {amount}: reserved, not taken yet.")
+
+
+@commerce_app.command("step")
+def commerce_step(
+    action: Annotated[str, typer.Argument(help="capture, void or refund")],
+    payment_id: Annotated[str | None, typer.Argument(help="Payment mandate ID")] = None,
+) -> None:
+    """Move a payment on: capture or void an authorisation, refund a capture."""
+    if action not in STEPS:
+        console.print(f"[red]Unknown step {action!r}. Use one of: {', '.join(STEPS)}[/]")
+        raise typer.Exit(code=1)
+    ledger = processor()
+    if not ledger.payments:
+        console.print("[red]No payments yet. Run: sovereign-hq commerce pay[/]")
+        raise typer.Exit(code=1)
+    payment_id = payment_id or list(ledger.payments)[-1]  # the latest one
+    try:
+        payment = ledger.step(payment_id, action)
+    except PaymentError as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from None
+    amount = f"{payment['amount']:.2f} {payment['currency']}"
+    console.print(f"{payment_id}: {payment['state']} ({amount})")
+
+
+@commerce_app.command("payments")
+def commerce_payments() -> None:
+    """Show every payment and its history."""
+    table = Table(title="Mock processor (test money)")
+    for column in ("Payment", "Order", "Amount", "State", "History"):
+        table.add_column(column)
+    for payment_id, payment in processor().payments.items():
+        history = " -> ".join(state for state, _ in payment["history"])
+        amount = f"{payment['amount']:.2f} {payment['currency']}"
+        table.add_row(payment_id, payment["order"], amount, payment["state"], history)
+    console.print(table)

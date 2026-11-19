@@ -72,3 +72,28 @@ class CartMandate(BaseModel):
 
     contents: CartContents
     merchant_authorization: str | None = None  # a JWT with cart_hash, signed by the merchant
+
+
+class PaymentResponse(BaseModel):
+    """Which payment method the user chose for this request (W3C PaymentResponse)."""
+
+    request_id: str
+    method_name: str
+    details: dict[str, Any] | None = None
+    payer_name: str | None = None
+
+
+class PaymentMandateContents(BaseModel):
+    payment_mandate_id: str
+    payment_details_id: str  # the id of the cart's payment request
+    payment_details_total: PaymentItem
+    payment_response: PaymentResponse
+    merchant_agent: str
+    timestamp: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+class PaymentMandate(BaseModel):
+    """The user's authorisation of one payment, for the payments world (processor, bank)."""
+
+    payment_mandate_contents: PaymentMandateContents
+    user_authorization: str | None = None  # the user's signature over the contents
