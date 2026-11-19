@@ -13,6 +13,7 @@ from rich.table import Table
 
 from sovereign_hq.commerce.chain import MandateChain, build_chain, verify_chain
 from sovereign_hq.commerce.directory import JWKS_PATH, CartVerifier, fetch_key_set, jwks_app
+from sovereign_hq.commerce.dispute import EvidenceBundle, check, pack, summary
 from sovereign_hq.commerce.hnp import HnpGuard, HnpIntentMandate
 from sovereign_hq.commerce.merchant import MERCHANT, build_cart, check_cart
 from sovereign_hq.commerce.models import (
@@ -322,3 +323,36 @@ def commerce_balances() -> None:
     chain = token_chain()
     console.print(f"Caravan     {chain.caravan}: {chain.balance(chain.caravan)} tEUR")
     console.print(f"NordFreight {chain.nordfreight}: {chain.balance(chain.nordfreight)} tEUR")
+
+
+@commerce_app.command("dispute-pack")
+def commerce_dispute_pack() -> None:
+    """Pack the saved mandate chain and both public keys into one evidence file."""
+    chain = MandateChain.model_validate_json((folder() / "chain.json").read_text(encoding="utf-8"))
+    dana, nordfreight = party_key(folder(), USER), party_key(folder(), MERCHANT)
+    bundle = pack(chain, public_part(dana), public_part(nordfreight))
+    path = folder() / "dispute_bundle.json"
+    path.write_text(bundle.model_dump_json(indent=2), encoding="utf-8")
+    console.print(f"Evidence packed in {path}")
+    console.print("Key fingerprints the arbitrator must confirm independently:")
+    console.print(f"  user (Dana):            {dana.thumbprint()}")
+    console.print(f"  merchant (NordFreight): {nordfreight.thumbprint()}")
+
+
+@commerce_app.command("dispute-check")
+def commerce_dispute_check(
+    bundle_file: Annotated[Path, typer.Argument(help="The evidence file")],
+    user_key: Annotated[str, typer.Option(help="Trusted fingerprint of the user's key")],
+    merchant_key: Annotated[str, typer.Option(help="Trusted fingerprint of the merchant's key")],
+) -> None:
+    """As the arbitrator, offline: check the evidence with fingerprints you trust."""
+    bundle = EvidenceBundle.model_validate_json(bundle_file.read_text(encoding="utf-8"))
+    reasons = check(bundle, {"user": user_key, "merchant": merchant_key})
+    if reasons:
+        console.print("[red]The evidence does NOT hold:[/]")
+        for reason in reasons:
+            console.print(f"- {reason}")
+        raise typer.Exit(code=1)
+    console.print("[green]The evidence holds:[/] every signature and link, at payment time.")
+    for line in summary(bundle):
+        console.print(line, markup=False)
