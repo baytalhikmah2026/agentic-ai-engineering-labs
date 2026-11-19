@@ -1,0 +1,6 @@
+# Caravan's payment policy: the hard rules come first, then the risk score decides.
+allowed_merchants: [nordfreight]
+allowed_currencies: [EUR]
+block_above: 5000  # EUR: never paid by an agent, whatever the score
+review_from_score: 30  # from here a human looks first
+block_from_score: 70  # from here the payment is stopped
