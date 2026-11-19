@@ -6,14 +6,19 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.panel import Panel
+from rich.text import Text
 
+from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import get_settings
+from sovereign_hq.llm.client import LLM
 from sovereign_hq.trust import zk
 from sovereign_hq.trust.attestation import TrustPolicy, Verdict, Verifier, make_quote
 from sovereign_hq.trust.broker import EnclaveKeyClient, KeyBroker, KeyRefused
 from sovereign_hq.trust.enclave import Enclave, SealError
 from sovereign_hq.trust.gpu import SimulatedGPU
 from sovereign_hq.trust.hardware import SimulatedCPU
+from sovereign_hq.trust.partition import PartitionedInference, Redactor
 from sovereign_hq.trust.state import RollbackError, SealedState
 from sovereign_hq.trust.workload import quote_price
 
@@ -259,3 +264,17 @@ def trust_discount(
         raise typer.Exit(code=1)
     version = state.save({"left": left - euros})
     console.print(f"Granted {euros} EUR. {left - euros} EUR left (version {version}).")
+
+
+@trust_app.command("ask-private")
+def trust_ask_private(
+    request: Annotated[str, typer.Argument(help="A request that contains private details")],
+) -> None:
+    """Draft a customer email: private details stay in the enclave, the model sees placeholders."""
+    settings = get_settings()
+    customers = sorted({row["customer"] for row in SeedData(settings.data_dir).shipments.values()})
+    result = PartitionedInference(LLM(settings), Redactor(customers)).ask(request)
+    console.print(Panel(Text(result.crossed[0]), title="Sent to the model (outside the enclave)"))
+    console.print(Panel(Text(result.crossed[1]), title="The model's reply (outside the enclave)"))
+    title = f"Final email (inside the enclave, {result.private_items} private details put back)"
+    console.print(Panel(Text(result.answer), title=title))
