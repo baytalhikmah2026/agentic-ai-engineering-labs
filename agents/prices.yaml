@@ -1,0 +1,12 @@
+# Price list for every model the agents use, in US dollars per million tokens.
+# input = prompt tokens, output = completion tokens.
+# Local models: our own estimate of electricity and laptop wear.
+# Cloud models: copy today's numbers from your provider's pricing page.
+currency: USD
+models:
+  qwen3.5:4b: {input: 0.05, output: 0.20}
+  qwen3.5:2b: {input: 0.03, output: 0.12}
+  qwen3-embedding:0.6b: {input: 0.01, output: 0.0}
+  example-cloud-model: {input: 1.25, output: 10.0}
+# Any model missing above is priced like this, on purpose high, so nothing looks free by mistake.
+default: {input: 1.0, output: 4.0}
