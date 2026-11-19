@@ -1,12 +1,15 @@
 """`sovereign-hq trust ...`: the confidential-computing commands of Module 5 (simulated)."""
 
 import json
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import typer
 from rich.console import Console
 from rich.panel import Panel
+from rich.table import Table
 from rich.text import Text
 
 from sovereign_hq.core.seed import SeedData
@@ -14,12 +17,14 @@ from sovereign_hq.core.settings import get_settings
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.trust import zk
 from sovereign_hq.trust.attestation import TrustPolicy, Verdict, Verifier, make_quote
+from sovereign_hq.trust.bench import EchoClient, EchoServer, serve_in_thread, time_it
 from sovereign_hq.trust.boot import golden_values, measured_boot
 from sovereign_hq.trust.broker import EnclaveKeyClient, KeyBroker, KeyRefused
 from sovereign_hq.trust.enclave import Enclave, SealError
 from sovereign_hq.trust.gpu import SimulatedGPU
 from sovereign_hq.trust.hardware import SimulatedCPU
 from sovereign_hq.trust.partition import PartitionedInference, Redactor
+from sovereign_hq.trust.service import create_app
 from sovereign_hq.trust.state import RollbackError, SealedState
 from sovereign_hq.trust.workload import quote_price
 
@@ -300,3 +305,60 @@ def trust_boot() -> None:
     for event in log.events:
         console.print(f"- {event.stage:<10} {event.component:<15} {event.digest[:16]}...")
     console.print(f"Final PCR (signed by the chip): {log.pcr[:16]}... saved in {path}")
+
+
+@trust_app.command("bench")
+def trust_bench(
+    runs: Annotated[int, typer.Option(min=20, max=5000, help="Timed runs per operation")] = 200,
+    port: Annotated[int, typer.Option(min=1024, max=65535, help="Port for the HTTP test")] = 8210,
+) -> None:
+    """Measure the latency of each security step and each boundary crossing."""
+    enclave = pricing_enclave()
+    policy = TrustPolicy.load(policy_path())
+    verifier = Verifier(policy)
+    timings = [
+        time_it("seal + unseal (in process)", lambda: enclave.unseal(enclave.seal(b"0.18")), runs),
+        time_it(
+            "quote + verify (in process)",
+            lambda: verifier.verify(make_quote(enclave, verifier.challenge())),
+            runs,
+        ),
+    ]
+    with tempfile.TemporaryDirectory() as vault:
+        rules = {**policy.release_rules, "bench": ["pricing"]}
+        bench_policy = policy.model_copy(update={"release_rules": rules})
+        broker = KeyBroker(Verifier(bench_policy), Path(vault))
+        broker.store("bench", b"0.18")
+
+        def key_release() -> None:
+            client = EnclaveKeyClient(enclave)
+            client.open(broker.release(client.request("bench", broker.verifier.challenge())))
+
+        timings.append(time_it("key release (in process)", key_release, runs))
+    with EchoServer() as server:
+        echo = EchoClient(server.port)
+        payload = b"x" * 1024
+
+        def tcp_round_trip() -> None:
+            echo.round_trip(payload)
+
+        timings.append(time_it("TCP round trip, 1 KB (loopback)", tcp_round_trip, runs))
+        echo.close()
+    try:
+        with serve_in_thread(create_app(policy), port) as url, httpx.Client(base_url=url) as http:
+
+            def attest_over_http() -> None:
+                nonce = http.post("/challenge").json()["nonce"]
+                quote = make_quote(enclave, nonce).model_dump()
+                http.post("/attest", json=quote).raise_for_status()
+
+            timings.append(time_it("challenge + attest (HTTP loopback)", attest_over_http, runs))
+    except RuntimeError as error:
+        console.print(f"[red]{error} Try another port with --port.[/]")
+        raise typer.Exit(code=1) from None
+    table = Table(title=f"Latency per operation ({runs} runs each, in milliseconds)")
+    for column in ("Operation", "p50", "p95", "p99"):
+        table.add_column(column, justify="left" if column == "Operation" else "right")
+    for timing in sorted(timings, key=lambda item: item.p50):
+        table.add_row(timing.name, f"{timing.p50:.3f}", f"{timing.p95:.3f}", f"{timing.p99:.3f}")
+    console.print(table)
