@@ -1,6 +1,7 @@
 """`sovereign-hq ops ...`: AgentOps, watching, judging and measuring the agents (Module 7)."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -15,8 +16,10 @@ from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.llm.budget import TokenBudget
 from sovereign_hq.llm.client import LLM
+from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.sampling import SamplingProfile
 from sovereign_hq.memory.core import CoreMemory
+from sovereign_hq.ops.drift import compare_windows, load_window, write_rollback_signal
 from sovereign_hq.ops.judge import CRITERIA, Judge, RunEvaluation, evaluate_trace, save_evaluations
 from sovereign_hq.ops.mission import QUOTE_ROUND, run_quote_round
 from sovereign_hq.ops.personas import (
@@ -219,12 +222,14 @@ def ops_simulate(
     count: Annotated[int, typer.Option(min=1, max=1000)] = 24,
     workers: Annotated[int, typer.Option(min=1, max=16, help="Dialogues at the same time")] = 4,
     seed: Annotated[int, typer.Option(help="Same seed, same crowd")] = 7,
+    model: Annotated[str | None, typer.Option(help="Chat model for Dana in this run")] = None,
 ) -> None:
     """Let synthetic users talk to Dana in parallel and map where she fails."""
     settings = get_settings()
     sim_db = settings.sim_dir / "sim-state.sqlite"  # a scratch database: real state stays clean
     sim_db.unlink(missing_ok=True)
-    sim_settings = settings.model_copy(update={"state_db": sim_db})
+    changes = {"state_db": sim_db} | ({"chat_model": model} if model else {})
+    sim_settings = settings.model_copy(update=changes)
     data = SeedData(settings.data_dir)
     profile = load_profile("dispatcher", settings.profiles_dir)
 
@@ -258,3 +263,37 @@ def ops_simulate(
         table.add_row(temperament, *cells)
     console.print(table)
     console.print(f"{len(failed)} of {len(dialogues)} dialogues had problems. Saved to {path}")
+
+
+@ops_app.command("drift")
+def ops_drift(
+    baseline: Annotated[Path | None, typer.Option(help="Trusted simulation file")] = None,
+    current: Annotated[Path | None, typer.Option(help="Simulation file to check")] = None,
+) -> None:
+    """Compare two simulation runs (default: the two newest) and raise a rollback signal."""
+    settings = get_settings()
+    runs = sorted(settings.sim_dir.glob("sim-*.jsonl"))
+    if baseline is None or current is None:
+        if len(runs) < 2:
+            console.print("[red]Need two simulation runs.[/] Run `ops simulate` twice first.")
+            raise typer.Exit(code=1)
+        baseline, current = baseline or runs[-2], current or runs[-1]
+    embedder = Embedder(settings)
+    report = compare_windows(load_window(baseline), load_window(current), embedder.embed)
+    table = Table(title=f"Drift: {report.baseline} → {report.current}")
+    for column in ("Measure", "Value", "Means"):
+        table.add_column(column)
+    table.add_row("KL divergence (outcomes)", str(report.kl), "what Dana did")
+    table.add_row("PSI (answer length)", str(report.psi_length), "how much she wrote")
+    table.add_row("Semantic distance", str(report.semantic), "what she said")
+    table.add_row(
+        "Entropy (bits)", f"{report.entropy_before} → {report.entropy_now}", "how erratic"
+    )
+    console.print(table)
+    if not report.rollback:
+        console.print("[green]Stable.[/] No rollback needed.")
+        return
+    for alarm in report.alarms:
+        console.print(f"[red]ALARM[/] {alarm}")
+    path = write_rollback_signal(settings.drift_dir, report)
+    console.print(f"Rollback signal written to {path}")
