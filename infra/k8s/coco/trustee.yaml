@@ -1,0 +1,64 @@
+# The attestation service (our small "Trustee"): it checks quotes against the policy ConfigMap.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: attestation-service
+  namespace: sovereign-hq
+  labels:
+    app.kubernetes.io/name: attestation-service
+    app.kubernetes.io/part-of: sovereign-hq
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: attestation-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: attestation-service
+        app.kubernetes.io/part-of: sovereign-hq
+    spec:
+      containers:
+        - name: verifier
+          image: sovereign-hq/trust:dev
+          imagePullPolicy: Never
+          command: ["uvicorn", "--factory", "sovereign_hq.trust.service:app_from_env"]
+          args: ["--host", "0.0.0.0", "--port", "8200"]
+          env:
+            - name: SHQ_POLICY
+              value: /etc/shq/policy.yaml
+          ports:
+            - containerPort: 8200
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8200
+          volumeMounts:
+            - name: policy
+              mountPath: /etc/shq
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+      volumes:
+        - name: policy
+          configMap:
+            name: trust-policy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: attestation-service
+  namespace: sovereign-hq
+  labels:
+    app.kubernetes.io/part-of: sovereign-hq
+spec:
+  selector:
+    app.kubernetes.io/name: attestation-service
+  ports:
+    - port: 8200
+      targetPort: 8200
