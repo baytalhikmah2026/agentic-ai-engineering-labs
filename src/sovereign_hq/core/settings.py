@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     kube_namespace: str = "sovereign-hq"
     validator_model: str = Field(default="qwen3.5:2b", min_length=3)
     small_model: str = Field(default="qwen3.5:2b", min_length=3)
+    trust_dir: Path = Path("data/state/trust")
 
 
 @lru_cache
