@@ -6,8 +6,10 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.table import Table
 
-from sovereign_hq.commerce.models import INTENT_MANDATE_DATA_KEY, IntentMandate
+from sovereign_hq.commerce.merchant import MERCHANT, build_cart, check_cart
+from sovereign_hq.commerce.models import INTENT_MANDATE_DATA_KEY, CartMandate, IntentMandate
 from sovereign_hq.commerce.signing import SignatureError, party_key, public_part, sign, verify
 from sovereign_hq.core.settings import get_settings
 
@@ -56,3 +58,37 @@ def commerce_show_intent() -> None:
     console.print_json(mandate.model_dump_json())
     if mandate.expired():
         console.print("[red]But it has expired: the agent must not use it any more.[/]")
+
+
+@commerce_app.command("cart")
+def commerce_cart(
+    slots: Annotated[int, typer.Option(min=1, max=33, help="Refrigerated pallet slots")] = 12,
+    customs: Annotated[bool, typer.Option(help="Add customs paperwork")] = True,
+) -> None:
+    """As NordFreight's merchant agent: build an exact cart and sign it."""
+    order = {"REEFER-PALLET-RTM-MIL": slots} | ({"CUSTOMS-DOCS-EU": 1} if customs else {})
+    cart = build_cart(order, party_key(folder(), MERCHANT))
+    (folder() / "cart.json").write_text(cart.model_dump_json(indent=2), encoding="utf-8")
+    total = cart.contents.payment_request.details.total.amount
+    console.print(f"NordFreight signed cart {cart.contents.id}: {total.value:.2f} {total.currency}")
+    console.print(f"The price holds until {cart.contents.cart_expiry}.")
+    console.print(f"Saved in {folder() / 'cart.json'}")
+
+
+@commerce_app.command("show-cart")
+def commerce_show_cart() -> None:
+    """As the shopping agent: check NordFreight's signature on the cart, then show it."""
+    cart = CartMandate.model_validate_json((folder() / "cart.json").read_text(encoding="utf-8"))
+    try:
+        claims = check_cart(cart, public_part(party_key(folder(), MERCHANT)))
+    except SignatureError as error:
+        console.print(f"[red]REJECTED[/]: {error}")
+        raise typer.Exit(code=1) from None
+    details = cart.contents.payment_request.details
+    table = Table(title=f"{cart.contents.merchant_name}, cart {cart.contents.id}")
+    table.add_column("Item")
+    table.add_column("Amount", justify="right")
+    for item in details.display_items + [details.total]:
+        table.add_row(item.label, f"{item.amount.value:.2f} {item.amount.currency}")
+    console.print(table)
+    console.print(f"[green]Signed by {claims['iss']}[/] (cart_hash {claims['cart_hash'][:12]}...).")

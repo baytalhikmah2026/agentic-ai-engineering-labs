@@ -1,6 +1,7 @@
 """AP2 v0.2.0 data types as Pydantic models. Field names follow the official specification."""
 
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -22,3 +23,52 @@ class IntentMandate(BaseModel):
 
     def expired(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(UTC)) >= datetime.fromisoformat(self.intent_expiry)
+
+
+class PaymentCurrencyAmount(BaseModel):
+    """An amount of money (W3C Payment Request). Test money only in this course."""
+
+    currency: str = Field(pattern=r"^[A-Z]{3}$")  # ISO 4217, for example EUR
+    value: float = Field(ge=0)
+
+
+class PaymentItem(BaseModel):
+    label: str
+    amount: PaymentCurrencyAmount
+    pending: bool | None = None
+    refund_period: int = 30  # days
+
+
+class PaymentMethodData(BaseModel):
+    supported_methods: str  # for example "https://caravan.example/pay" or "CARD"
+    data: dict[str, Any] | None = None
+
+
+class PaymentDetailsInit(BaseModel):
+    id: str
+    display_items: list[PaymentItem]
+    total: PaymentItem
+
+
+class PaymentRequest(BaseModel):
+    """The W3C PaymentRequest inside a cart: items, total and accepted payment methods."""
+
+    method_data: list[PaymentMethodData]
+    details: PaymentDetailsInit
+
+
+class CartContents(BaseModel):
+    """The exact offer. The merchant signs this to create a cart mandate."""
+
+    id: str
+    user_cart_confirmation_required: bool
+    payment_request: PaymentRequest
+    cart_expiry: str  # ISO 8601
+    merchant_name: str
+
+
+class CartMandate(BaseModel):
+    """A cart whose contents the merchant has signed: items and price are fixed for a while."""
+
+    contents: CartContents
+    merchant_authorization: str | None = None  # a JWT with cart_hash, signed by the merchant
