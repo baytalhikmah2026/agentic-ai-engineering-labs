@@ -14,6 +14,7 @@ from sovereign_hq.core.settings import get_settings
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.trust import zk
 from sovereign_hq.trust.attestation import TrustPolicy, Verdict, Verifier, make_quote
+from sovereign_hq.trust.boot import golden_values, measured_boot
 from sovereign_hq.trust.broker import EnclaveKeyClient, KeyBroker, KeyRefused
 from sovereign_hq.trust.enclave import Enclave, SealError
 from sovereign_hq.trust.gpu import SimulatedGPU
@@ -278,3 +279,24 @@ def trust_ask_private(
     console.print(Panel(Text(result.crossed[1]), title="The model's reply (outside the enclave)"))
     title = f"Final email (inside the enclave, {result.private_items} private details put back)"
     console.print(Panel(Text(result.answer), title=title))
+
+
+@trust_app.command("boot-golden")
+def trust_boot_golden() -> None:
+    """As the owner, on a trusted build machine: record the approved measurement of every stage."""
+    path = Path("infra/trust/golden.json")
+    golden = golden_values()
+    path.write_text(json.dumps(golden, indent=2) + "\n", encoding="utf-8")
+    console.print(f"Wrote the golden values of {len(golden)} boot stages to {path}")
+
+
+@trust_app.command("boot")
+def trust_boot() -> None:
+    """Simulate a measured boot of this machine and write the signed boot log."""
+    cpu = SimulatedCPU(get_settings().trust_dir)
+    log = measured_boot(cpu)
+    path = cpu.trust_dir / "boot_log.json"
+    path.write_text(log.model_dump_json(indent=2), encoding="utf-8")
+    for event in log.events:
+        console.print(f"- {event.stage:<10} {event.component:<15} {event.digest[:16]}...")
+    console.print(f"Final PCR (signed by the chip): {log.pcr[:16]}... saved in {path}")

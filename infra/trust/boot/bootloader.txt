@@ -1,0 +1,2 @@
+# Stand-in for the boot loader.
+Caravan boot loader 1.8.0 - signed, loads only the approved kernel
