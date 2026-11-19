@@ -9,6 +9,7 @@ from rich.console import Console
 from rich.table import Table
 
 from sovereign_hq.commerce.chain import MandateChain, build_chain, verify_chain
+from sovereign_hq.commerce.hnp import HnpGuard, HnpIntentMandate
 from sovereign_hq.commerce.merchant import MERCHANT, build_cart, check_cart
 from sovereign_hq.commerce.models import (
     INTENT_MANDATE_DATA_KEY,
@@ -196,3 +197,49 @@ def commerce_check_chain() -> None:
     console.print(f"  payment {payment.payment_mandate_id} ({amount.value:.2f} {amount.currency})")
     console.print(f"  -> cart {chain.cart.contents.id}, signed by NordFreight")
     console.print("  -> intent signed by Dana")
+
+
+@commerce_app.command("hnp-intent")
+def commerce_hnp_intent(
+    max_total: Annotated[float, typer.Option(min=1, help="EUR limit for one purchase")] = 2000,
+    budget: Annotated[float, typer.Option(min=1, help="EUR for all purchases together")] = 3000,
+    purchases: Annotated[int, typer.Option(min=1, max=20, help="How many purchases")] = 2,
+    hours: Annotated[int, typer.Option(min=1, max=72, help="Length of the window")] = 8,
+) -> None:
+    """As Dana, before she leaves: sign limits the agent may buy within while she's away."""
+    now = datetime.now(UTC)
+    intent = HnpIntentMandate(
+        natural_language_description="Refrigerated pallet slots Rotterdam to Milan, overnight",
+        merchants=[MERCHANT],
+        window_start=now.isoformat(timespec="seconds"),
+        intent_expiry=(now + timedelta(hours=hours)).isoformat(timespec="seconds"),
+        max_total=max_total,
+        budget=budget,
+        max_purchases=purchases,
+    )
+    token = sign(intent, party_key(folder(), USER), USER, INTENT_MANDATE_DATA_KEY)
+    (folder() / "hnp_intent.jws").write_text(token, encoding="utf-8")
+    console.print(f"Dana signed unattended limits for the next {hours} hours:")
+    console.print(f"up to {purchases} purchases of at most {max_total:.2f} EUR each,")
+    console.print(f"and {budget:.2f} EUR in total.")
+
+
+@commerce_app.command("hnp-buy")
+def commerce_hnp_buy(
+    slots: Annotated[int, typer.Option(min=1, max=33, help="Refrigerated pallet slots")] = 12,
+) -> None:
+    """As the agent at night: get a cart from NordFreight and buy it only if Dana's limits allow."""
+    token = (folder() / "hnp_intent.jws").read_text(encoding="utf-8").strip()
+    cart = build_cart({"REEFER-PALLET-RTM-MIL": slots}, party_key(folder(), MERCHANT))
+    total = cart.contents.payment_request.details.total.amount.value
+    guard = HnpGuard(folder() / "hnp_usage.json")
+    dana = public_part(party_key(folder(), USER))
+    decision = guard.decide(token, cart, dana, public_part(party_key(folder(), MERCHANT)))
+    if decision.approved:
+        console.print(f"[green]Bought[/] {slots} slots for {total:.2f} EUR without asking Dana.")
+        console.print(f"So far: {decision.purchases} purchase(s), {decision.spent:.2f} EUR spent.")
+        return
+    label = f"{slots} slot(s), {total:.2f} EUR"
+    console.print(f"[red]Not bought[/] ({label}). The agent will ask Dana:")
+    for reason in decision.reasons:
+        console.print(f"- {reason}")
