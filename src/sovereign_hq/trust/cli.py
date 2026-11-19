@@ -1,5 +1,6 @@
 """`sovereign-hq trust ...`: the confidential-computing commands of Module 5 (simulated)."""
 
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -7,6 +8,7 @@ import typer
 from rich.console import Console
 
 from sovereign_hq.core.settings import get_settings
+from sovereign_hq.trust import zk
 from sovereign_hq.trust.attestation import TrustPolicy, Verdict, Verifier, make_quote
 from sovereign_hq.trust.broker import EnclaveKeyClient, KeyBroker, KeyRefused
 from sovereign_hq.trust.enclave import Enclave, SealError
@@ -169,3 +171,54 @@ def trust_fetch(name: Annotated[str, typer.Argument(help="Secret name, e.g. marg
     path = enclave.cpu.trust_dir / f"{name}.sealed"
     path.write_bytes(enclave.seal(client.open(wrapped)))
     console.print(f"Opened it inside the enclave and sealed it into {path}")
+
+
+def zk_identity() -> tuple[int, int]:
+    """The pricing agent's secret number and its public number (zk_agent.pub is the "registry")."""
+    folder = get_settings().trust_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    key, pub = folder / "zk_agent.key", folder / "zk_agent.pub"
+    if not key.exists():
+        secret, public = zk.keygen()
+        key.write_text(f"{secret:x}", encoding="utf-8")
+        pub.write_text(f"{public:x}", encoding="utf-8")
+    return int(key.read_text(encoding="utf-8"), 16), int(pub.read_text(encoding="utf-8"), 16)
+
+
+def proof_path() -> Path:
+    return get_settings().trust_dir / "proof.json"
+
+
+@trust_app.command("zk-prove")
+def trust_zk_prove(
+    distance_km: Annotated[float, typer.Argument(min=1, help="Road distance in km")],
+    pallets: Annotated[int, typer.Argument(min=1, max=33, help="Number of pallets")],
+) -> None:
+    """Price a shipment in the enclave and publish the result with a zero-knowledge proof."""
+    enclave = pricing_enclave()
+    try:
+        margin = float(enclave.unseal((enclave.cpu.trust_dir / "margin.sealed").read_bytes()))
+    except (FileNotFoundError, SealError):
+        console.print("[red]No usable margin. Run: sovereign-hq trust fetch margin[/]")
+        raise typer.Exit(code=1) from None
+    price = quote_price(distance_km, pallets, margin)
+    work = f"{distance_km:g} km x {pallets} pallets = {price} EUR"
+    claim = f"pricing {enclave.measurement[:16]}: {work}"
+    secret, public = zk_identity()
+    record = {"statement": claim, "proof": zk.prove(secret, public, claim).model_dump()}
+    proof_path().write_text(json.dumps(record, indent=2), encoding="utf-8")
+    console.print(f"Claim: {claim}")
+    console.print(f"Proof saved in {proof_path()}")
+    console.print(f"Agent's public number (registered): {f'{public:x}'[:16]}...")
+
+
+@trust_app.command("zk-verify")
+def trust_zk_verify() -> None:
+    """As anyone: check the published claim against the agent's registered public number."""
+    _, public = zk_identity()
+    record = json.loads(proof_path().read_text(encoding="utf-8"))
+    proof = zk.Proof.model_validate(record["proof"])
+    if zk.verify(public, record["statement"], proof):
+        console.print(f"[green]VALID[/]: the pricing agent vouches for: {record['statement']}")
+    else:
+        console.print("[red]INVALID[/]: this proof does not match the claim and the agent's key")
