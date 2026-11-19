@@ -1,0 +1,7 @@
+{
+  "firmware": "6afebeb3dc9b3967e31eb07166f478195c58e38134775ade5269ca77671769a8",
+  "bootloader": "cecfd4e6ac52d76c2471a1713852dc868c0d0a3b46a05241c562bc58e6152108",
+  "kernel": "ca873466acca0f302febd44be3b43c36b15ca68ba49c4f79ca11eb86eb6b7c0b",
+  "initrd": "34ac5eedbfe11b6725b6577c501eda9dc1dac606e3b0fb99238dc3dc8fdb5f81",
+  "agent": "d3e4a5bdecdfb7d4a36ae08157743508c0e868cc275ac427b9e6fbe75b7ca52b"
+}

@@ -1,0 +1,2 @@
+# Stand-in for the initial RAM disk (the first files the kernel uses).
+Caravan initrd 2026.11 - disk encryption unlock, no shell

@@ -1,0 +1,2 @@
+# Stand-in for the firmware image (a real one is a binary file of a few MB).
+Caravan secure firmware 2.4.1 - UEFI with Secure Boot on

@@ -1,0 +1,2 @@
+# Stand-in for the operating-system kernel.
+Linux 6.18 LTS - Caravan hardened build 7
