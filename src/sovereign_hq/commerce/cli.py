@@ -8,6 +8,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from sovereign_hq.commerce.chain import MandateChain, build_chain, verify_chain
 from sovereign_hq.commerce.merchant import MERCHANT, build_cart, check_cart
 from sovereign_hq.commerce.models import (
     INTENT_MANDATE_DATA_KEY,
@@ -164,3 +165,34 @@ def commerce_payments() -> None:
         amount = f"{payment['amount']:.2f} {payment['currency']}"
         table.add_row(payment_id, payment["order"], amount, payment["state"], history)
     console.print(table)
+
+
+@commerce_app.command("chain")
+def commerce_chain() -> None:
+    """As Dana: approve paying the current cart with an authorization that points at every link."""
+    intent = (folder() / "intent.jws").read_text(encoding="utf-8").strip()
+    cart = CartMandate.model_validate_json((folder() / "cart.json").read_text(encoding="utf-8"))
+    chain = build_chain(intent, cart, party_key(folder(), USER), USER)
+    (folder() / "chain.json").write_text(chain.model_dump_json(indent=2), encoding="utf-8")
+    payment_id = chain.payment.payment_mandate_contents.payment_mandate_id
+    console.print(f"Built the chain for payment {payment_id}.")
+    commerce_check_chain()
+
+
+@commerce_app.command("check-chain")
+def commerce_check_chain() -> None:
+    """As anyone with the public keys: check every link of the saved mandate chain."""
+    chain = MandateChain.model_validate_json((folder() / "chain.json").read_text(encoding="utf-8"))
+    dana = public_part(party_key(folder(), USER))
+    reasons = verify_chain(chain, dana, public_part(party_key(folder(), MERCHANT)))
+    if reasons:
+        console.print("[red]The chain is broken:[/]")
+        for reason in reasons:
+            console.print(f"- {reason}")
+        raise typer.Exit(code=1)
+    payment = chain.payment.payment_mandate_contents
+    console.print("[green]Chain intact[/]:")
+    amount = payment.payment_details_total.amount
+    console.print(f"  payment {payment.payment_mandate_id} ({amount.value:.2f} {amount.currency})")
+    console.print(f"  -> cart {chain.cart.contents.id}, signed by NordFreight")
+    console.print("  -> intent signed by Dana")
