@@ -19,6 +19,7 @@ from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.sampling import SamplingProfile
 from sovereign_hq.memory.core import CoreMemory
+from sovereign_hq.ops.curate import curate, intercept, known_ids
 from sovereign_hq.ops.drift import compare_windows, load_window, write_rollback_signal
 from sovereign_hq.ops.judge import CRITERIA, Judge, RunEvaluation, evaluate_trace, save_evaluations
 from sovereign_hq.ops.mission import QUOTE_ROUND, run_quote_round
@@ -32,6 +33,7 @@ from sovereign_hq.ops.personas import (
 )
 from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, read_spans
 from sovereign_hq.ops.trajectory import AgentRun, agent_runs, compare
+from sovereign_hq.trust.partition import Redactor
 
 ops_app = typer.Typer(help="AgentOps: traces, evaluations and costs of the agents.")
 console = Console()
@@ -297,3 +299,16 @@ def ops_drift(
         console.print(f"[red]ALARM[/] {alarm}")
     path = write_rollback_signal(settings.drift_dir, report)
     console.print(f"Rollback signal written to {path}")
+
+
+@ops_app.command("curate")
+def ops_curate() -> None:
+    """Turn failed dialogues and failed verdicts into masked, deduplicated regression cases."""
+    settings = get_settings()
+    failures = intercept(settings.sim_dir, settings.evals_dir)
+    shipments = SeedData(settings.data_dir).shipments.values()
+    redactor = Redactor(sorted({row["customer"] for row in shipments}))
+    dataset = settings.datasets_dir / "regressions.jsonl"
+    added, skipped = curate(failures, redactor, LLM(settings), dataset)
+    console.print(f"{len(failures)} failures found: {added} new cases, {skipped} already known.")
+    console.print(f"Dataset {dataset}: {len(known_ids(dataset))} cases in total.")
