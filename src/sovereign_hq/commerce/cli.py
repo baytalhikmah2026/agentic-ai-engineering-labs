@@ -4,11 +4,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import typer
+import uvicorn
 from rich.console import Console
 from rich.table import Table
 
 from sovereign_hq.commerce.chain import MandateChain, build_chain, verify_chain
+from sovereign_hq.commerce.directory import JWKS_PATH, CartVerifier, fetch_key_set, jwks_app
 from sovereign_hq.commerce.hnp import HnpGuard, HnpIntentMandate
 from sovereign_hq.commerce.merchant import MERCHANT, build_cart, check_cart
 from sovereign_hq.commerce.models import (
@@ -243,3 +246,35 @@ def commerce_hnp_buy(
     console.print(f"[red]Not bought[/] ({label}). The agent will ask Dana:")
     for reason in decision.reasons:
         console.print(f"- {reason}")
+
+
+@commerce_app.command("jwks-serve")
+def commerce_jwks_serve(
+    port: Annotated[int, typer.Option(min=1024, max=65535, help="Port to publish on")] = 8220,
+) -> None:
+    """As NordFreight: publish the public signing key at /.well-known/jwks.json (Ctrl+C stops)."""
+    app = jwks_app({MERCHANT: party_key(folder(), MERCHANT)})
+    console.print(f"Publishing NordFreight's key set at http://127.0.0.1:{port}{JWKS_PATH}")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+@commerce_app.command("verify-cart")
+def commerce_verify_cart(
+    jwks_url: Annotated[str, typer.Option(help="The merchant's published key set")] = (
+        f"http://127.0.0.1:8220{JWKS_PATH}"
+    ),
+) -> None:
+    """As the shopping agent: verify the cart with the merchant's published keys, once."""
+    cart = CartMandate.model_validate_json((folder() / "cart.json").read_text(encoding="utf-8"))
+    try:
+        with httpx.Client(timeout=5) as client:
+            keys = fetch_key_set(client, jwks_url)
+        claims = CartVerifier(keys, folder() / "seen_carts.json").verify(cart)
+    except httpx.HTTPError as error:
+        console.print(f"[red]Could not fetch the key set: {error}[/]")
+        raise typer.Exit(code=1) from None
+    except SignatureError as error:
+        console.print(f"[red]REJECTED[/]: {error}")
+        raise typer.Exit(code=1) from None
+    console.print(f"[green]Verified[/] cart {claims['sub']} with key '{MERCHANT}' from {jwks_url}")
+    console.print(f"Signature ID {claims['jti'][:12]}... is now marked as used.")
