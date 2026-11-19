@@ -9,18 +9,23 @@ from rich.table import Table
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.llm.budget import TokenBudget
 from sovereign_hq.llm.client import LLM
-from sovereign_hq.ops.mission import run_quote_round
+from sovereign_hq.ops.mission import QUOTE_ROUND, run_quote_round
 from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, read_spans
+from sovereign_hq.ops.trajectory import AgentRun, agent_runs, compare
 
 ops_app = typer.Typer(help="AgentOps: traces, evaluations and costs of the agents.")
 console = Console()
+DEFAULT_SHIPMENTS = ",".join(QUOTE_ROUND)
 
 
 @ops_app.command("mission")
 def ops_mission(
     phoenix: Annotated[bool, typer.Option(help="Also send the spans to Phoenix")] = True,
+    shipments: Annotated[str, typer.Option(help="Shipment IDs, comma-separated")] = (
+        DEFAULT_SHIPMENTS
+    ),
 ) -> None:
-    """Run the traced quote round: Dana and Omar on three shipments, one trace."""
+    """Run the traced quote round: Dana and Omar on each shipment, one trace."""
     settings = get_settings()
     provider = make_provider(settings, phoenix=phoenix)
     tracer = provider.get_tracer(TRACER_NAME)
@@ -29,7 +34,8 @@ def ops_mission(
         return LLM(settings, budget=TokenBudget(settings.token_budget))
 
     try:
-        result = run_quote_round(settings, tracer, make_llm)
+        wanted = tuple(part.strip().upper() for part in shipments.split(",") if part.strip())
+        result = run_quote_round(settings, tracer, make_llm, wanted)
     finally:
         provider.shutdown()  # sends the last spans before the program ends
     table = Table(title=f"Quote round, trace {result.trace_id}")
@@ -67,3 +73,53 @@ def ops_causal(trace_id: Annotated[str | None, typer.Argument()] = None) -> None
             str(span["duration_ms"]),
         )
     console.print(table)
+
+
+def show_run(number: int, run: AgentRun) -> None:
+    table = Table(title=f"Run {number}: {run.name} {run.shipment_id}")
+    for column in ("Step", "Did", "Input / answer", "Observation", "Tags"):
+        table.add_column(column)
+    for step in run.steps:
+        said = step.final_answer if step.final_answer is not None else str(step.action_input)
+        table.add_row(
+            str(step.number),
+            step.signature,
+            said[:50],
+            (step.observation or "")[:40],
+            " ".join(step.tags),
+        )
+    console.print(table)
+
+
+@ops_app.command("trajectory")
+def ops_trajectory(
+    trace_id: Annotated[str | None, typer.Argument()] = None,
+    run: Annotated[int | None, typer.Option(help="Show only this run (1, 2, ...)")] = None,
+) -> None:
+    """Show each agent run of a trace as steps, with its pivotal moments tagged."""
+    runs = agent_runs(read_spans(get_settings().spans_dir, trace_id))
+    for number, agent_run in enumerate(runs, start=1):
+        if run is None or run == number:
+            show_run(number, agent_run)
+
+
+@ops_app.command("diff")
+def ops_diff(
+    run_a: int,
+    run_b: int,
+    trace_id: Annotated[str | None, typer.Option(help="Trace ID (default: newest)")] = None,
+) -> None:
+    """Compare two agent runs of a trace step by step and show where they part ways."""
+    runs = agent_runs(read_spans(get_settings().spans_dir, trace_id))
+    a, b = runs[run_a - 1], runs[run_b - 1]
+    difference = compare(a, b)
+    table = Table(title=f"Run {run_a} ({a.shipment_id}) vs run {run_b} ({b.shipment_id})")
+    for column in ("Change", f"Run {run_a}", f"Run {run_b}"):
+        table.add_column(column)
+    for row in difference.rows:
+        table.add_row(*row)
+    console.print(table)
+    if difference.first_divergence is None:
+        console.print("The two runs took the same steps.")
+    else:
+        console.print(f"First divergence at step {difference.first_divergence} of run {run_a}.")

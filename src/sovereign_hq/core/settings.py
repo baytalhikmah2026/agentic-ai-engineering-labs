@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     phoenix_url: str = "http://localhost:6006"
     phoenix_project: str = "sovereign-hq"
     spans_dir: Path = Path("reports/spans")
+    langsmith_api_key: SecretStr = SecretStr("")
+    langsmith_project: str = "sovereign-hq"
+    langsmith_endpoint: str = "https://api.smith.langchain.com/otel/v1/traces"
 
 
 @lru_cache

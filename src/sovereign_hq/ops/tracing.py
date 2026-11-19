@@ -12,8 +12,14 @@ from pathlib import Path
 from typing import Any
 
 from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
+from opentelemetry.sdk.trace.export import (
+    BatchSpanProcessor,
+    SimpleSpanProcessor,
+    SpanExporter,
+    SpanExportResult,
+)
 from opentelemetry.trace import Link, Span, SpanContext, format_span_id, format_trace_id
 from phoenix.otel import OpenInferenceSpanKindValues, SpanAttributes, register
 
@@ -62,7 +68,7 @@ def span_record(span: ReadableSpan) -> dict[str, Any]:
 
 
 def make_provider(settings: Settings, phoenix: bool = True) -> TracerProvider:
-    """A tracer provider that sends spans to Phoenix (if wanted) and always to the local files."""
+    """Spans go to Phoenix (if wanted), to LangSmith (if a key is set) and always to local files."""
     if phoenix:
         provider = register(
             endpoint=f"{settings.phoenix_url.rstrip('/')}/v1/traces",
@@ -74,6 +80,11 @@ def make_provider(settings: Settings, phoenix: bool = True) -> TracerProvider:
     else:
         provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(JsonlSpanExporter(settings.spans_dir)))
+    key = settings.langsmith_api_key.get_secret_value()
+    if key:
+        headers = {"x-api-key": key, "Langsmith-Project": settings.langsmith_project}
+        exporter = OTLPSpanExporter(endpoint=settings.langsmith_endpoint, headers=headers)
+        provider.add_span_processor(BatchSpanProcessor(exporter))
     return provider
 
 
