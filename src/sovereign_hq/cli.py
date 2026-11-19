@@ -30,6 +30,7 @@ from sovereign_hq.agent.profiles import list_profiles, load_profile
 from sovereign_hq.agent.react import AgentResult, ReActAgent
 from sovereign_hq.agent.toolbox import build_toolbox, make_retriever
 from sovereign_hq.agent.tools import build_tools
+from sovereign_hq.commerce.cli import commerce_app
 from sovereign_hq.core.db import open_db
 from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
@@ -97,6 +98,7 @@ app.add_typer(mcp_app, name="mcp")
 team_app = typer.Typer(help="Agents working together as a team.")
 app.add_typer(team_app, name="team")
 app.add_typer(trust_app, name="trust")
+app.add_typer(commerce_app, name="commerce")
 console = Console()
 error_console = Console(stderr=True)
 
