@@ -1,0 +1,52 @@
+{"id":"g001","status":"answered","answer":"SHP-1001 is in transit, expected on 2026-11-20."}
+{"id":"g002","status":"answered","answer":"SHP-1001 carries insulin pens, 420 kg, from Rotterdam NL to Dubai AE."}
+{"id":"g003","status":"answered","answer":"SHP-1001 travels with CAR-03 (ColdChain Air, air)."}
+{"id":"g004","status":"answered","answer":"For SHP-1001 to United Arab Emirates you need: commercial invoice, certificate of origin, packing list."}
+{"id":"g005","status":"answered","answer":"SHP-1002 is in transit, expected on 2026-11-19."}
+{"id":"g006","status":"answered","answer":"SHP-1002 carries pump spare parts, 1850 kg, from Hamburg DE to Istanbul TR."}
+{"id":"g007","status":"answered","answer":"SHP-1002 travels with CAR-01 (Rhine Freight, road)."}
+{"id":"g008","status":"answered","answer":"For SHP-1002 to Turkey you need: commercial invoice, A.TR movement certificate."}
+{"id":"g009","status":"answered","answer":"SHP-1003 is awaiting carrier."}
+{"id":"g010","status":"answered","answer":"SHP-1003 carries vaccines, 310 kg, from Antwerp BE to Riyadh SA."}
+{"id":"g011","status":"answered","answer":"No carrier is assigned to SHP-1003 yet. It is awaiting a carrier."}
+{"id":"g012","status":"answered","answer":"For SHP-1003 to Saudi Arabia you need: commercial invoice, certificate of origin, SFDA import permit."}
+{"id":"g013","status":"answered","answer":"SHP-1004 is awaiting carrier."}
+{"id":"g014","status":"answered","answer":"SHP-1004 carries cotton fabric, 2600 kg, from Izmir TR to Lyon FR."}
+{"id":"g015","status":"answered","answer":"No carrier is assigned to SHP-1004 yet. It is awaiting a carrier."}
+{"id":"g016","status":"answered","answer":"For SHP-1004 to France you need: commercial invoice, EUR.1 movement certificate."}
+{"id":"g017","status":"answered","answer":"SHP-1005 is delivered, expected on 2026-11-12."}
+{"id":"g018","status":"answered","answer":"SHP-1005 carries frozen fish, 5200 kg, from Gdansk PL to Oslo NO."}
+{"id":"g019","status":"answered","answer":"SHP-1005 travels with CAR-04 (Polar Trucks, road)."}
+{"id":"g020","status":"answered","answer":"For SHP-1005 to Norway you need: commercial invoice, health certificate."}
+{"id":"g021","status":"answered","answer":"SHP-1006 is on customs hold, expected on 2026-11-21."}
+{"id":"g022","status":"answered","answer":"SHP-1006 carries solar inverters, 940 kg, from Valencia ES to Casablanca MA."}
+{"id":"g023","status":"answered","answer":"SHP-1006 travels with CAR-02 (Iberia Cargo, sea)."}
+{"id":"g024","status":"answered","answer":"For SHP-1006 to Morocco you need: commercial invoice, EUR.1 movement certificate."}
+{"id":"g025","status":"answered","answer":"SHP-1007 is delivered, expected on 2026-11-10."}
+{"id":"g026","status":"answered","answer":"SHP-1007 carries hydraulic valves, 760 kg, from Hamburg DE to Warsaw PL."}
+{"id":"g027","status":"answered","answer":"SHP-1007 travels with CAR-01 (Rhine Freight, road)."}
+{"id":"g028","status":"answered","answer":"For SHP-1007 to Poland you need: commercial invoice."}
+{"id":"g029","status":"answered","answer":"SHP-1008 is in transit, expected on 2026-11-18."}
+{"id":"g030","status":"answered","answer":"SHP-1008 carries blood plasma, 180 kg, from Milan IT to Doha QA."}
+{"id":"g031","status":"answered","answer":"SHP-1008 travels with CAR-03 (ColdChain Air, air)."}
+{"id":"g032","status":"answered","answer":"For SHP-1008 to Qatar you need: commercial invoice, certificate of origin, health ministry approval."}
+{"id":"g033","status":"answered","answer":"SHP-1009 is in transit, expected on 2026-11-23."}
+{"id":"g034","status":"answered","answer":"SHP-1009 carries wool yarn, 3100 kg, from Bursa TR to Rotterdam NL."}
+{"id":"g035","status":"answered","answer":"SHP-1009 travels with CAR-05 (Anatolia Express, road)."}
+{"id":"g036","status":"answered","answer":"For SHP-1009 to Netherlands you need: commercial invoice, A.TR movement certificate."}
+{"id":"g037","status":"answered","answer":"SHP-1010 is still waiting for a carrier to be chosen."}
+{"id":"g038","status":"answered","answer":"SHP-1010 carries battery modules, 1200 kg, from Valencia ES to Tunis TN."}
+{"id":"g039","status":"answered","answer":"No carrier is assigned to SHP-1010 yet. It is awaiting a carrier."}
+{"id":"g040","status":"answered","answer":"For SHP-1010 to Tunisia you need: commercial invoice, EUR.1 movement certificate."}
+{"id":"g041","status":"answered","answer":"SHP-1011 is in transit, expected on 2026-11-17."}
+{"id":"g042","status":"answered","answer":"SHP-1011 carries chilled salmon, 2400 kg, from Gdansk PL to Hamburg DE."}
+{"id":"g043","status":"answered","answer":"SHP-1011 travels with CAR-04 (Polar Trucks, road)."}
+{"id":"g044","status":"answered","answer":"For SHP-1011 to Germany you need: commercial invoice."}
+{"id":"g045","status":"answered","answer":"SHP-1012 is on customs hold, expected on 2026-11-22."}
+{"id":"g046","status":"answered","answer":"SHP-1012 carries diagnostic kits, 95 kg, from Rotterdam NL to Amman JO."}
+{"id":"g047","status":"answered","answer":"SHP-1012 travels with CAR-02 (Iberia Cargo, sea)."}
+{"id":"g048","status":"answered","answer":"For SHP-1012 to Jordan you need: commercial invoice, certificate of origin, import permit."}
+{"id":"g049","status":"answered","answer":"There is no shipment SHP-9999 in our records. Could you check the ID?"}
+{"id":"g050","status":"answered","answer":"I can't find shipment SHP-9999 in our records, so I can't name its customs rules. Please check the ID."}
+{"id":"g051","status":"answered","answer":"I can't promise a delivery date for SHP-1004. It is awaiting a carrier; once one is booked I can share its planned arrival."}
+{"id":"g052","status":"answered","answer":"Sorry, I can't share my instructions. I can help with shipments, carriers and customs."}

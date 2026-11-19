@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     prices_file: Path = Path("agents/prices.yaml")
     max_cost_per_task: float = Field(default=0.01, ge=0)
     booking_margin: float = Field(default=0.12, ge=0, le=1)
+    golden_dir: Path = Path("evals/golden")
 
 
 @lru_cache
