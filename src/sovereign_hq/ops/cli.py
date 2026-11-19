@@ -23,6 +23,15 @@ from sovereign_hq.llm.sampling import SamplingProfile
 from sovereign_hq.memory.core import CoreMemory
 from sovereign_hq.ops.annotate import AnnotationQueue
 from sovereign_hq.ops.annotate_web import annotation_app
+from sovereign_hq.ops.costs import (
+    CostMeter,
+    PricedLLM,
+    all_spans,
+    captured_value,
+    load_prices,
+    task_costs,
+    unit_returns,
+)
 from sovereign_hq.ops.curate import curate, intercept, known_ids
 from sovereign_hq.ops.drift import compare_windows, load_window, write_rollback_signal
 from sovereign_hq.ops.judge import CRITERIA, Judge, RunEvaluation, evaluate_trace, save_evaluations
@@ -60,8 +69,10 @@ def ops_mission(
     provider = make_provider(settings, phoenix=phoenix)
     tracer = provider.get_tracer(TRACER_NAME)
 
-    def make_llm() -> LLM:
-        return LLM(settings, budget=TokenBudget(settings.token_budget))
+    meter = CostMeter(load_prices(settings.prices_file), settings.max_cost_per_task)
+
+    def make_llm() -> PricedLLM:
+        return PricedLLM(LLM(settings, budget=TokenBudget(settings.token_budget)), meter)
 
     try:
         wanted = tuple(part.strip().upper() for part in shipments.split(",") if part.strip())
@@ -382,3 +393,31 @@ def queue_gold() -> None:
     path = settings.datasets_dir / "gold.jsonl"
     path.write_text("".join(json.dumps(case) + "\n" for case in cases), encoding="utf-8")
     console.print(f"{len(cases)} gold cases written to {path}")
+
+
+@ops_app.command("costs")
+def ops_costs() -> None:
+    """Cost per task and per business unit from all saved traces, joined with booking value."""
+    settings = get_settings()
+    tasks = task_costs(all_spans(settings.spans_dir))
+    if not tasks:
+        console.print("No priced model calls yet. Run `sovereign-hq ops mission` first.")
+        return
+    table = Table(title="Cost per task (USD)")
+    for column in ("Task", "Business unit", "Calls", "Tokens", "Cost"):
+        table.add_column(column)
+    for task in tasks:
+        table.add_row(
+            task.task_id, task.business_unit, str(task.calls), str(task.tokens), f"{task.cost:.6f}"
+        )
+    console.print(table)
+    fx = json.loads((settings.data_dir / "seed" / "fx_rates.json").read_text(encoding="utf-8"))
+    ledger = settings.commerce_dir / "processor.json"  # the Lab 53 payment ledger
+    value = {"dispatch": captured_value(ledger, settings.booking_margin, fx["rates"]["USD"])}
+    returns = Table(title="Return on AI spend per business unit (USD)")
+    for column in ("Business unit", "AI cost", "Value", "ROI"):
+        returns.add_column(column)
+    for unit in unit_returns(tasks, value):
+        roi = "no value data" if unit.roi is None else f"{unit.roi:,.0f}x"
+        returns.add_row(unit.business_unit, f"{unit.ai_cost:.6f}", f"{unit.value:.2f}", roi)
+    console.print(returns)

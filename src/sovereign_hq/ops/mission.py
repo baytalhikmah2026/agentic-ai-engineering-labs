@@ -20,6 +20,7 @@ from sovereign_hq.agent.toolbox import build_toolbox
 from sovereign_hq.core.settings import Settings
 from sovereign_hq.llm.budget import BudgetExceeded
 from sovereign_hq.memory.core import CoreMemory
+from sovereign_hq.ops.costs import cost_task
 from sovereign_hq.ops.tracing import TracedLLM, step_span, traced_tools
 
 QUOTE_ROUND = ("SHP-1003", "SHP-1004", "SHP-1010")
@@ -33,6 +34,7 @@ QUESTIONS = {
         "rule for its destination country."
     ),
 }
+UNITS = {"dispatcher": "dispatch", "customs_clerk": "customs"}  # the business unit of each agent
 
 
 @dataclass(frozen=True)
@@ -82,8 +84,11 @@ def run_quote_round(
                 text = question.format(shipment_id=shipment_id)
                 with step_span(tracer, f"agent.{profile_name}", agent_kind, text) as span:
                     span.set_attribute("shq.shipment_id", shipment_id)
+                    task_id = f"quote-{shipment_id}-{profile_name}"
+                    span.set_attribute("shq.task_id", task_id)
                     try:
-                        result = agent.run(text)
+                        with cost_task(task_id, UNITS[profile_name]):
+                            result = agent.run(text)
                         status, answer = result.status, result.answer
                     except (AgentStopped, BudgetExceeded) as error:
                         status, answer = "stopped", str(error)
