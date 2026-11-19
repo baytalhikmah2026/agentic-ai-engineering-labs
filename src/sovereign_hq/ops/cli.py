@@ -6,9 +6,11 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from sovereign_hq.core.settings import get_settings
+from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.llm.budget import TokenBudget
 from sovereign_hq.llm.client import LLM
+from sovereign_hq.llm.sampling import SamplingProfile
+from sovereign_hq.ops.judge import CRITERIA, Judge, RunEvaluation, evaluate_trace, save_evaluations
 from sovereign_hq.ops.mission import QUOTE_ROUND, run_quote_round
 from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, read_spans
 from sovereign_hq.ops.trajectory import AgentRun, agent_runs, compare
@@ -16,6 +18,7 @@ from sovereign_hq.ops.trajectory import AgentRun, agent_runs, compare
 ops_app = typer.Typer(help="AgentOps: traces, evaluations and costs of the agents.")
 console = Console()
 DEFAULT_SHIPMENTS = ",".join(QUOTE_ROUND)
+AUTO_JUDGE_CALLS = 15  # missions this long are judged automatically
 
 
 @ops_app.command("mission")
@@ -24,6 +27,7 @@ def ops_mission(
     shipments: Annotated[str, typer.Option(help="Shipment IDs, comma-separated")] = (
         DEFAULT_SHIPMENTS
     ),
+    judge: Annotated[bool, typer.Option(help="Judge the runs of a 15+ call mission")] = True,
 ) -> None:
     """Run the traced quote round: Dana and Omar on each shipment, one trace."""
     settings = get_settings()
@@ -49,6 +53,9 @@ def ops_mission(
     console.print(f"{result.llm_calls} model calls in one trace.")
     if phoenix:
         console.print(f"Open {settings.phoenix_url} → project {settings.phoenix_project}.")
+    if judge and result.llm_calls >= AUTO_JUDGE_CALLS:
+        console.print(f"{result.llm_calls} calls: the judge is called in automatically.")
+        judge_trace(settings, result.trace_id, samples=3)
 
 
 @ops_app.command("causal")
@@ -123,3 +130,47 @@ def ops_diff(
         console.print("The two runs took the same steps.")
     else:
         console.print(f"First divergence at step {difference.first_divergence} of run {run_a}.")
+
+
+def make_judge(settings: Settings, samples: int) -> Judge:
+    """One judge model client per sample, each with its own seed, so the samples can differ."""
+    judge_settings = settings.model_copy(update={"chat_model": settings.judge_model})
+    llms = [
+        LLM(judge_settings, sampling=SamplingProfile(temperature=0.7, top_p=0.9, seed=seed))
+        for seed in range(1, samples + 1)
+    ]
+    return Judge(llms)
+
+
+def show_evaluations(results: list[RunEvaluation]) -> None:
+    table = Table(title="Judge's verdicts (1-5)")
+    for column in ("Run", "Shipment", *CRITERIA, "Overall", "Result", "Settled"):
+        table.add_column(column)
+    for result in results:
+        verdict = result.verdict
+        table.add_row(
+            result.run,
+            result.shipment_id,
+            *(f"{verdict.scores[name]:.2f}" for name in CRITERIA),
+            f"{verdict.overall:.2f}",
+            "[green]PASS[/]" if verdict.passed else "[red]FAIL[/]",
+            ", ".join(verdict.corrected) or "-",
+        )
+    console.print(table)
+
+
+def judge_trace(settings: Settings, trace_id: str | None, samples: int) -> None:
+    spans = read_spans(settings.spans_dir, trace_id)
+    results = evaluate_trace(spans, make_judge(settings, samples))
+    show_evaluations(results)
+    path = save_evaluations(settings.evals_dir, spans[0]["trace_id"], results)
+    console.print(f"Saved to {path}")
+
+
+@ops_app.command("judge")
+def ops_judge(
+    trace_id: Annotated[str | None, typer.Argument()] = None,
+    samples: Annotated[int, typer.Option(min=1, max=10, help="Sampled judgements per run")] = 3,
+) -> None:
+    """Judge every agent run of a trace (default: the newest) with the rubric."""
+    judge_trace(get_settings(), trace_id, samples)
