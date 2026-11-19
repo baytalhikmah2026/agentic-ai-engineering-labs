@@ -69,6 +69,7 @@ from sovereign_hq.memory.summaries import (
     summarize_thread,
 )
 from sovereign_hq.memory.vectors import ingest, make_store
+from sovereign_hq.ops.cli import ops_app
 from sovereign_hq.orchestration.ensemble import Ensemble, Voter
 from sovereign_hq.orchestration.interleaved import InterleavedPlanner
 from sovereign_hq.orchestration.locks import LockManager, book_slots
@@ -99,6 +100,7 @@ team_app = typer.Typer(help="Agents working together as a team.")
 app.add_typer(team_app, name="team")
 app.add_typer(trust_app, name="trust")
 app.add_typer(commerce_app, name="commerce")
+app.add_typer(ops_app, name="ops")
 console = Console()
 error_console = Console(stderr=True)
 

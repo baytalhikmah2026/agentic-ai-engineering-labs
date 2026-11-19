@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     trust_dir: Path = Path("data/state/trust")
     commerce_dir: Path = Path("data/state/commerce")
     chain_url: str = "http://localhost:8545"
+    phoenix_url: str = "http://localhost:6006"
+    phoenix_project: str = "sovereign-hq"
+    spans_dir: Path = Path("reports/spans")
 
 
 @lru_cache

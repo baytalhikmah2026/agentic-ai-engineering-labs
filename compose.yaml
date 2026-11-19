@@ -48,7 +48,20 @@ services:
     ports:
       - "8545:8545"
 
+  phoenix:
+    image: arizephoenix/phoenix:version-21.1.0
+    container_name: shq-phoenix
+    profiles: ["ops"]
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+    ports:
+      - "6006:6006"
+      - "4317:4317"
+    volumes:
+      - phoenix-data:/mnt/data
+
 volumes:
   ollama-models:
   redis-data:
   chroma-data:
+  phoenix-data:
