@@ -1,0 +1,5 @@
+# Foundry settings for the course's test contracts (compiled with forge, run on a local Anvil chain)
+[profile.default]
+src = "src"
+out = "out"
+solc_version = "0.8.30"

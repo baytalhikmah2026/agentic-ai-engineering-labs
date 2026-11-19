@@ -1,5 +1,6 @@
 """`sovereign-hq commerce ...`: agentic commerce with AP2 mandates (test money only)."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
@@ -18,6 +19,7 @@ from sovereign_hq.commerce.models import (
     INTENT_MANDATE_DATA_KEY,
     CartMandate,
     IntentMandate,
+    PaymentMandate,
 )
 from sovereign_hq.commerce.payments import (
     STEPS,
@@ -26,6 +28,7 @@ from sovereign_hq.commerce.payments import (
     build_payment_mandate,
 )
 from sovereign_hq.commerce.signing import SignatureError, party_key, public_part, sign, verify
+from sovereign_hq.commerce.stablecoin import TestEuroChain
 from sovereign_hq.core.settings import get_settings
 
 commerce_app = typer.Typer(help="Agentic commerce with AP2 mandates (test money only).")
@@ -278,3 +281,44 @@ def commerce_verify_cart(
         raise typer.Exit(code=1) from None
     console.print(f"[green]Verified[/] cart {claims['sub']} with key '{MERCHANT}' from {jwks_url}")
     console.print(f"Signature ID {claims['jti'][:12]}... is now marked as used.")
+
+
+def token_chain() -> TestEuroChain:
+    """Connect to Anvil and to the deployed TestEuro (its address is kept in token.json)."""
+    saved = folder() / "token.json"
+    address = json.loads(saved.read_text(encoding="utf-8"))["address"] if saved.exists() else None
+    return TestEuroChain(get_settings().chain_url, address)
+
+
+@commerce_app.command("token-deploy")
+def commerce_token_deploy(
+    supply: Annotated[float, typer.Option(min=1, help="tEUR to mint for Caravan")] = 10_000,
+) -> None:
+    """Deploy the TestEuro token on Anvil and give Caravan's agent wallet a test balance."""
+    chain = token_chain()
+    address = chain.deploy(supply)
+    (folder() / "token.json").write_text(json.dumps({"address": address}), encoding="utf-8")
+    console.print(f"TestEuro deployed at {address} on chain {chain.w3.eth.chain_id}.")
+    console.print(f"Caravan's wallet {chain.caravan} holds {chain.balance(chain.caravan)} tEUR.")
+
+
+@commerce_app.command("token-pay")
+def commerce_token_pay() -> None:
+    """Pay the latest authorised payment mandate's amount to NordFreight in tEUR."""
+    mandate = PaymentMandate.model_validate_json(
+        (folder() / "payment_mandate.json").read_text(encoding="utf-8")
+    )
+    contents = mandate.payment_mandate_contents
+    chain = token_chain()
+    paid = chain.pay(contents.payment_details_total.amount.value, contents.payment_mandate_id)
+    console.print(f"Paid {paid['amount']} tEUR to NordFreight, memo {paid['memo']}.")
+    console.print(f"Transaction {paid['tx'][:18]}... in block {paid['block']}, gas {paid['gas']}.")
+    commerce_balances()
+
+
+@commerce_app.command("balances")
+def commerce_balances() -> None:
+    """Show both wallets' tEUR balances."""
+    chain = token_chain()
+    console.print(f"Caravan     {chain.caravan}: {chain.balance(chain.caravan)} tEUR")
+    console.print(f"NordFreight {chain.nordfreight}: {chain.balance(chain.nordfreight)} tEUR")

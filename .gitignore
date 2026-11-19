@@ -16,6 +16,10 @@ data/archive/
 data/models/
 reports/
 
+# Compiled contracts (forge build makes them again)
+infra/contracts/out/
+infra/contracts/cache/
+
 # Editor and operating-system files
 .vscode/*
 !.vscode/mcp.json
