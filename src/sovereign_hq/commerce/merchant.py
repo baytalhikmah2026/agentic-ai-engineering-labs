@@ -6,7 +6,7 @@ from typing import Any
 
 from joserfc import jwt
 from joserfc.errors import JoseError
-from joserfc.jwk import ECKey
+from joserfc.jwk import ECKey, KeySet
 
 from sovereign_hq.commerce.models import (
     CartContents,
@@ -70,7 +70,9 @@ def build_cart(order: dict[str, int], key: ECKey, now: datetime | None = None) -
     return CartMandate(contents=contents, merchant_authorization=token)
 
 
-def check_cart(cart: CartMandate, merchant_key: ECKey, now: int | None = None) -> dict[str, Any]:
+def check_cart(
+    cart: CartMandate, merchant_key: ECKey | KeySet, now: int | None = None
+) -> dict[str, Any]:
     """Merchant's signature, meant for us, still fresh, and covering these exact contents."""
     if not cart.merchant_authorization:
         raise SignatureError("merchant: the cart is not signed")
