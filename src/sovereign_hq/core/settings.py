@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     evals_dir: Path = Path("reports/evals")
     sim_dir: Path = Path("reports/sim")
     drift_dir: Path = Path("reports/drift")
+    datasets_dir: Path = Path("reports/datasets")
 
 
 @lru_cache
