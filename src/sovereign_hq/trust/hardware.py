@@ -8,6 +8,8 @@ import hashlib
 import secrets
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 
 def measure(code: bytes) -> str:
     """The code's fingerprint: SHA-256 over its bytes (line endings made the same on every OS)."""
@@ -21,6 +23,11 @@ class SimulatedCPU:
         self.trust_dir = trust_dir
         trust_dir.mkdir(parents=True, exist_ok=True)
         self.root_key = self._fuse("cpu_root.key")
+        self.attestation_key = Ed25519PrivateKey.from_private_bytes(self._fuse("cpu_attest.key"))
+
+    def platform_key(self) -> str:
+        """The chip's public attestation key (hex): the part a verifier may know and pin."""
+        return self.attestation_key.public_key().public_bytes_raw().hex()
 
     def _fuse(self, name: str) -> bytes:
         path = self.trust_dir / name

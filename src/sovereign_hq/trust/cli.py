@@ -7,6 +7,7 @@ import typer
 from rich.console import Console
 
 from sovereign_hq.core.settings import get_settings
+from sovereign_hq.trust.attestation import TrustPolicy, Verdict, Verifier, make_quote
 from sovereign_hq.trust.enclave import Enclave, SealError
 from sovereign_hq.trust.hardware import SimulatedCPU
 from sovereign_hq.trust.workload import quote_price
@@ -58,3 +59,46 @@ def trust_price(
         raise typer.Exit(code=1) from None
     price = quote_price(distance_km, pallets, margin)
     console.print(f"Quote for {pallets} pallet(s) over {distance_km:g} km: [green]{price} EUR[/]")
+
+
+def policy_path() -> Path:
+    return get_settings().trust_dir / "policy.yaml"
+
+
+def show_verdict(verdict: Verdict) -> None:
+    colour = "green" if verdict.ok else "red"
+    console.print(f"[{colour}]{'TRUSTED' if verdict.ok else 'REJECTED'}[/]")
+    for reason in verdict.reasons:
+        console.print(f"- {reason}")
+
+
+@trust_app.command("enroll")
+def trust_enroll() -> None:
+    """As the owner: trust this computer's chip and approve the current pricing code."""
+    enclave = pricing_enclave()
+    policy = TrustPolicy.load(policy_path())
+    if enclave.cpu.platform_key() not in policy.trusted_platforms:
+        policy.trusted_platforms.append(enclave.cpu.platform_key())
+    allowed = policy.allowed_measurements.setdefault(enclave.name, [])
+    if enclave.measurement not in allowed:
+        allowed.append(enclave.measurement)
+    policy.save(policy_path())
+    console.print(f"Trusted chip {enclave.cpu.platform_key()[:16]}... and approved")
+    console.print(f"'{enclave.name}' with measurement {enclave.measurement[:16]}...")
+    console.print(f"Policy saved in {policy_path()}")
+
+
+@trust_app.command("attest")
+def trust_attest(
+    replay: Annotated[bool, typer.Option(help="Also send the same quote a second time")] = False,
+) -> None:
+    """Challenge the pricing enclave, let the chip sign a quote, and verify it."""
+    verifier = Verifier(TrustPolicy.load(policy_path()))
+    nonce = verifier.challenge()
+    console.print(f"Verifier challenge (nonce): {nonce}")
+    quote = make_quote(pricing_enclave(), nonce)
+    console.print_json(quote.model_dump_json())
+    show_verdict(verifier.verify(quote))
+    if replay:
+        console.print("Sending the very same quote again...")
+        show_verdict(verifier.verify(quote))
