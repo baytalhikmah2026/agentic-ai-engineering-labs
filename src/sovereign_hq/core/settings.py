@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     small_model: str = Field(default="qwen3.5:2b", min_length=3)
     trust_dir: Path = Path("data/state/trust")
     commerce_dir: Path = Path("data/state/commerce")
+    chain_url: str = "http://localhost:8545"
 
 
 @lru_cache

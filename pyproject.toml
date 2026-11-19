@@ -25,6 +25,7 @@ dependencies = [
     "rich==15.0.0",
     "typer==0.29.1",
     "uvicorn==0.54.0",
+    "web3==8.0.0",
 ]
 
 [project.scripts]
