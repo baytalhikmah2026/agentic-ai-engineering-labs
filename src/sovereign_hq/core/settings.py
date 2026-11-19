@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     sim_dir: Path = Path("reports/sim")
     drift_dir: Path = Path("reports/drift")
     datasets_dir: Path = Path("reports/datasets")
+    annotation_port: int = Field(default=8230, ge=1024, le=65535)
 
 
 @lru_cache

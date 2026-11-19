@@ -1,10 +1,12 @@
 """`sovereign-hq ops ...`: AgentOps, watching, judging and measuring the agents (Module 7)."""
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
 import typer
+import uvicorn
 from rich.console import Console
 from rich.table import Table
 
@@ -19,6 +21,8 @@ from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
 from sovereign_hq.llm.sampling import SamplingProfile
 from sovereign_hq.memory.core import CoreMemory
+from sovereign_hq.ops.annotate import AnnotationQueue
+from sovereign_hq.ops.annotate_web import annotation_app
 from sovereign_hq.ops.curate import curate, intercept, known_ids
 from sovereign_hq.ops.drift import compare_windows, load_window, write_rollback_signal
 from sovereign_hq.ops.judge import CRITERIA, Judge, RunEvaluation, evaluate_trace, save_evaluations
@@ -36,6 +40,8 @@ from sovereign_hq.ops.trajectory import AgentRun, agent_runs, compare
 from sovereign_hq.trust.partition import Redactor
 
 ops_app = typer.Typer(help="AgentOps: traces, evaluations and costs of the agents.")
+queue_app = typer.Typer(help="The human annotation queue for regression cases.")
+ops_app.add_typer(queue_app, name="queue")
 console = Console()
 DEFAULT_SHIPMENTS = ",".join(QUOTE_ROUND)
 AUTO_JUDGE_CALLS = 15  # missions this long are judged automatically
@@ -312,3 +318,67 @@ def ops_curate() -> None:
     added, skipped = curate(failures, redactor, LLM(settings), dataset)
     console.print(f"{len(failures)} failures found: {added} new cases, {skipped} already known.")
     console.print(f"Dataset {dataset}: {len(known_ids(dataset))} cases in total.")
+
+
+def annotation_queue() -> AnnotationQueue:
+    return AnnotationQueue(get_settings().datasets_dir / "annotations.sqlite")
+
+
+@queue_app.command("build")
+def queue_build() -> None:
+    """Queue the curated cases by priority; only the top case of each category is opened."""
+    settings = get_settings()
+    dataset = settings.datasets_dir / "regressions.jsonl"
+    lines = dataset.read_text(encoding="utf-8").splitlines() if dataset.exists() else []
+    cases = [json.loads(line) for line in lines if line]
+    opened, duplicates = annotation_queue().build(cases, SeedData(settings.data_dir))
+    console.print(f"{opened} cases opened for review, {duplicates} held back as duplicates.")
+
+
+@queue_app.command("show")
+def queue_show() -> None:
+    """List the open cases, highest priority first."""
+    table = Table(title="Open for review")
+    for column in ("Case", "Priority", "Category", "User message"):
+        table.add_column(column)
+    for case in annotation_queue().open_cases():
+        table.add_row(
+            case["case_id"],
+            f"{case['priority']:.1f}",
+            case["category"],
+            case["body"]["user_message"][:50],
+        )
+    console.print(table)
+
+
+@queue_app.command("vote")
+def queue_vote(
+    case_id: str,
+    annotator: Annotated[str, typer.Option(help="Your name, for example alice")],
+    up: Annotated[bool, typer.Option("--up/--down", help="Good test case or not")] = True,
+) -> None:
+    """Vote from the terminal: two matching votes from different people decide a case."""
+    try:
+        status = annotation_queue().vote(case_id, annotator, "up" if up else "down")
+    except ValueError as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from None
+    console.print(f"Case {case_id}: {status}")
+
+
+@queue_app.command("serve")
+def queue_serve() -> None:
+    """Open the annotation page on this computer."""
+    settings = get_settings()
+    console.print(f"Annotation queue on http://127.0.0.1:{settings.annotation_port}")
+    uvicorn.run(annotation_app(annotation_queue()), host="127.0.0.1", port=settings.annotation_port)
+
+
+@queue_app.command("gold")
+def queue_gold() -> None:
+    """Export the cases two experts agreed on to reports/datasets/gold.jsonl."""
+    settings = get_settings()
+    cases = annotation_queue().gold()
+    path = settings.datasets_dir / "gold.jsonl"
+    path.write_text("".join(json.dumps(case) + "\n" for case in cases), encoding="utf-8")
+    console.print(f"{len(cases)} gold cases written to {path}")
