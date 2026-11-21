@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     invoices_file: Path = Path("data/seed/invoices.json")
     max_heals: int = Field(default=2, ge=1, le=5)
     clean_dir: Path = Path("data/state/clean")
+    postmortems_dir: Path = Path("reports/postmortems")
 
 
 @lru_cache
