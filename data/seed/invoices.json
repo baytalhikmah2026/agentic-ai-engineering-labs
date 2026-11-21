@@ -1,0 +1,6 @@
+[
+  {"invoice": "INV-501", "shipment_id": "SHP-1001", "amount": 1260.5, "currency": "EUR"},
+  {"invoice": "INV-502", "shipment_id": "SHP-1002", "amount": 980.0, "currency": "USD"},
+  {"invoice": "INV-503", "shipment_id": "SHP-1003", "amount": 4210.0, "currency": "aed"},
+  {"invoice": "INV-504", "shipment_id": "SHP-1004", "amount": 655.0, "currency": "GBP"}
+]
