@@ -1,0 +1,6 @@
+Carrier Code|EUR/kg|Start|Notes
+CAR-01|0,42 €|01.12.2026|road, standard
+CAR-02|0.18|2026-12-01|
+CAR-04|n/a|2026-12-01|price on request
+CAR-05|€0.55|01/12/2026|
+Rhine|0.40|2026-12-01|ask Jana
