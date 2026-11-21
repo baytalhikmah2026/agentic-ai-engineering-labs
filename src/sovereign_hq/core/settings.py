@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     max_heals: int = Field(default=2, ge=1, le=5)
     clean_dir: Path = Path("data/state/clean")
     postmortems_dir: Path = Path("reports/postmortems")
+    features_db: Path = Path("data/state/features.duckdb")
 
 
 @lru_cache

@@ -1,7 +1,7 @@
 """`sovereign-hq heal ...`: the self-healing commands of Module 8."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -28,6 +28,7 @@ from sovereign_hq.healing.diagnose import (
     sample_incident,
     system_state,
 )
+from sovereign_hq.healing.features import DeliveryLog, FeatureStore
 from sovereign_hq.healing.heal import Healer, HealingFailed, HealReport, self_healing
 from sovereign_hq.healing.jobs import invoice_totals
 from sovereign_hq.healing.pipeline import PipelineError, ingest, write_clean
@@ -253,3 +254,59 @@ def heal_diagnose(
     console.print(f"[bold]Root cause:[/] {result.cause.root_cause_span} ({result.decided_by})")
     console.print(result.cause.explanation)
     console.print(f"Post-mortem: {target}")
+
+
+@heal_app.command("features")
+def heal_features(
+    days: Annotated[int, typer.Option(min=7, max=90, help="Days of the daily job to replay")] = 21,
+    ttl: Annotated[int, typer.Option(min=7, max=365, help="Days a feature may live")] = 21,
+    later: Annotated[int, typer.Option(min=0, max=60, help="Pretend it's N days later")] = 0,
+    outage: Annotated[int, typer.Option(min=0, max=5, help="Days the job did not run")] = 3,
+    live: Annotated[int, typer.Option(min=3, max=14, help="Recent days compared for drift")] = 7,
+) -> None:
+    """One round of the data steward: daily job, gaps, schema, time-to-live, drift."""
+    settings = get_settings()
+    today = datetime.now(UTC).date() + timedelta(days=later)
+    carriers = SeedData(settings.data_dir).carriers
+    log = DeliveryLog(
+        carriers,
+        decimals_from=today - timedelta(days=1),
+        storm_from=today - timedelta(days=6),
+    )
+    store = FeatureStore(settings.features_db)
+    try:
+        skipped = {today - timedelta(days=10 + n) for n in range(outage)}
+        changes: list[str] = []
+        written = 0
+        for n in range(days - 1, -1, -1):
+            day = today - timedelta(days=n)
+            if day not in skipped:
+                changes += store.write_day(day, log.rows(day))
+                written += 1
+        console.print(f"Daily job: wrote {written} of the last {days} days (it missed {outage}).")
+        filled = store.backfill(log, today - timedelta(days=ttl - 1), today)
+        if filled:
+            listed = ", ".join(day.isoformat() for day in filled)
+            console.print(f"Gaps found: {listed} → backfilled from the delivery log")
+        else:
+            console.print("Gaps found: none")
+        for change in changes:
+            console.print(f"Schema evolved: {change} (version {store.schema_version()})")
+        kind = store.column_type("on_time_pct")
+        console.print(f"Schema: on_time_pct is {kind}, version {store.schema_version()}")
+        purged = store.purge(today, ttl)
+        console.print(f"Time-to-live {ttl} days: purged {purged} old row(s)")
+        table = Table(title=f"Feature drift: last {live} days vs the older days in the store")
+        for column in ("Carrier", "Baseline on-time %", "Live on-time %", "z", "Drifted"):
+            table.add_column(column)
+        for row in store.drift(sorted(carriers), today, live, ttl):
+            table.add_row(
+                row.carrier_id,
+                f"{row.baseline_mean:.1f}",
+                f"{row.live_mean:.1f}",
+                f"{row.z:+.1f}",
+                "YES" if row.drifted else "no",
+            )
+        console.print(table)
+    finally:
+        store.close()
