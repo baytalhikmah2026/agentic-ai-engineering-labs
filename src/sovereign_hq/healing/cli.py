@@ -1,5 +1,6 @@
 """`sovereign-hq heal ...`: the self-healing commands of Module 8."""
 
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -11,6 +12,9 @@ from rich.table import Table
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.healing.classify import classify, load_contracts, load_events
+from sovereign_hq.healing.heal import Healer, HealingFailed, HealReport, self_healing
+from sovereign_hq.healing.jobs import invoice_totals
+from sovereign_hq.healing.sandbox import DockerSandbox
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, step_span
 
@@ -59,3 +63,57 @@ def heal_classify(
             diagnosis.reason,
         )
     console.print(table)
+
+
+def show_attempts(report: HealReport) -> None:
+    """One row per try: the original run, then each patch the healer wrote."""
+    table = Table(title=f"Try-heal-retry: {report.heals} heal(s)")
+    for column in ("Try", "Result", "Healer's note", "Error (last line)"):
+        table.add_column(column)
+    for attempt in report.attempts:
+        last_line = attempt.error.strip().splitlines()[-1] if attempt.error else ""
+        result = "worked" if not attempt.error else "crashed"
+        name = "original" if attempt.number == 0 else f"patch {attempt.number}"
+        table.add_row(name, result, attempt.explanation, last_line)
+    console.print(table)
+
+
+@heal_app.command("job")
+def heal_job(
+    max_heals: Annotated[int | None, typer.Option(min=1, max=5, help="Patches to try")] = None,
+) -> None:
+    """Run the invoice job; if it crashes, a healer patches it and the sandbox tries the patch."""
+    settings = get_settings()
+    rates = json.loads((settings.data_dir / "seed" / "fx_rates.json").read_text(encoding="utf-8"))
+    invoices = json.loads(settings.invoices_file.read_text(encoding="utf-8"))
+    state = {"invoices": invoices, "rates": rates["rates"]}
+    reports: list[HealReport] = []
+    healing = self_healing(
+        DockerSandbox().run,
+        Healer(LLM(settings)),
+        max_heals or settings.max_heals,
+        on_heal=reports.append,
+    )
+    job = healing(invoice_totals)  # the same as writing @healing above the function
+    try:
+        result = job(state)
+    except HealingFailed as error:
+        show_attempts(error.report)
+        console.print("[red]Still failing. The job goes to a human with the report above.[/]")
+        raise typer.Exit(code=1) from error
+    if reports:
+        show_attempts(reports[0])
+        left = len(state.get("converted", []))
+        console.print(
+            f"The crashed try left {left} half-finished row(s) in its state; "
+            "every patch started from the saved copy instead."
+        )
+        console.print("[bold]The patch that worked:[/]")
+        console.print(reports[0].attempts[-1].code, markup=False, highlight=False)
+    table = Table(title="Invoices in euros")
+    table.add_column("Invoice")
+    table.add_column("EUR", justify="right")
+    for row in result["invoices"]:
+        table.add_row(row["invoice"], f"{row['eur']:.2f}")
+    console.print(table)
+    console.print(f"Total: {result['total_eur']:.2f} EUR")

@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     clusters_dir: Path = Path("reports/clusters")
     contracts_dir: Path = Path("agents/contracts")
     failures_file: Path = Path("data/seed/failures.json")
+    invoices_file: Path = Path("data/seed/invoices.json")
+    max_heals: int = Field(default=2, ge=1, le=5)
 
 
 @lru_cache
