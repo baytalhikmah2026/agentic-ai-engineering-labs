@@ -21,6 +21,7 @@ from sovereign_hq.healing.breaker import (
 from sovereign_hq.healing.classify import classify, load_contracts, load_events
 from sovereign_hq.healing.heal import Healer, HealingFailed, HealReport, self_healing
 from sovereign_hq.healing.jobs import invoice_totals
+from sovereign_hq.healing.pipeline import PipelineError, ingest, write_clean
 from sovereign_hq.healing.sandbox import DockerSandbox
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, step_span
@@ -176,3 +177,37 @@ def heal_breaker(
     down = sum(1 for second in range(requests) if outage_start <= second < outage_end)
     console.print(f"Calls that hit the broken API: {failed} (without the breaker: {down})")
     console.print(f"Requests answered with the stale quote: {stale} of {requests}")
+
+
+@heal_app.command("ingest")
+def heal_ingest(
+    file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="A partner rate sheet")],
+    model: Annotated[bool, typer.Option(help="Ask the mapper agent about unknown columns")] = True,
+) -> None:
+    """Ingest a partner rate sheet: find the separator, map the columns, clean the values."""
+    settings = get_settings()
+    text = file.read_text(encoding="utf-8")
+    try:
+        report = ingest(text, LLM(settings) if model else None)
+    except PipelineError as error:
+        console.print(f"[red]Can't ingest {file.name}: {error}[/]")
+        raise typer.Exit(code=1) from error
+    names = {",": "comma", ";": "semicolon", "\t": "tab", "|": "pipe"}
+    console.print(f"Separator: {names[report.delimiter]} (whatever the file name says)")
+    columns = Table(title="Column mapping")
+    for column in ("Target column", "File column", "Decided by"):
+        columns.add_column(column)
+    for target, source in report.mapping.items():
+        columns.add_row(target, source, report.decided_by[target])
+    console.print(columns)
+    rows = Table(title=f"{len(report.rows)} clean row(s)")
+    for column in ("carrier_id", "rate_eur_per_kg", "valid_from"):
+        rows.add_column(column)
+    for row in report.rows:
+        rows.add_row(row["carrier_id"], f"{row['rate_eur_per_kg']:.2f}", row["valid_from"])
+    console.print(rows)
+    for line, reason in report.quarantine:
+        console.print(f"[yellow]Quarantine, line {line}: {reason}[/]")
+    target = settings.clean_dir / f"{file.stem}.csv"
+    write_clean(target, report.rows)
+    console.print(f"Clean file: {target}")
