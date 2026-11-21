@@ -11,6 +11,13 @@ from rich.table import Table
 
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import get_settings
+from sovereign_hq.healing.breaker import (
+    CircuitBreaker,
+    FlakyCarrierAPI,
+    SimClock,
+    Transition,
+    stale_quote,
+)
 from sovereign_hq.healing.classify import classify, load_contracts, load_events
 from sovereign_hq.healing.heal import Healer, HealingFailed, HealReport, self_healing
 from sovereign_hq.healing.jobs import invoice_totals
@@ -117,3 +124,55 @@ def heal_job(
         table.add_row(row["invoice"], f"{row['eur']:.2f}")
     console.print(table)
     console.print(f"Total: {result['total_eur']:.2f} EUR")
+
+
+@heal_app.command("breaker")
+def heal_breaker(
+    requests: Annotated[int, typer.Option(min=5, max=500, help="Requests, one per second")] = 40,
+    outage_start: Annotated[float, typer.Option(help="Second the carrier API goes down")] = 8.0,
+    outage_end: Annotated[float, typer.Option(help="Second the carrier API is back")] = 30.0,
+    phoenix: Annotated[bool, typer.Option(help="Also send the spans to Phoenix")] = False,
+) -> None:
+    """Replay a carrier outage on a simulated clock and watch the circuit breaker trip and heal."""
+    settings = get_settings()
+    provider = make_provider(settings, phoenix=phoenix)
+    tracer = provider.get_tracer(TRACER_NAME)
+    clock = SimClock()
+
+    def trace_change(change: Transition) -> None:
+        with step_span(tracer, "heal.breaker", CHAIN, change.reason) as span:
+            span.set_attribute("shq.breaker", change.breaker)
+            span.set_attribute("shq.state_from", change.old)
+            span.set_attribute("shq.state_to", change.new)
+            span.set_attribute("shq.sim_second", change.at)
+
+    api = FlakyCarrierAPI(clock, (outage_start, outage_end))
+    breaker = CircuitBreaker("carrier_quote", clock=clock, on_change=trace_change)
+    timeline = []
+    try:
+        for second in range(requests):
+            before = api.calls
+            quote = breaker.call(api.quote, "SHP-1001", fallback=stale_quote)
+            if api.calls == before:
+                outcome = "blocked → stale quote"
+            elif quote["stale"]:
+                outcome = "failed → stale quote"
+            else:
+                outcome = "ok"
+            timeline.append((second, breaker.state, outcome))
+            clock.advance(1.0)
+    finally:
+        provider.shutdown()  # sends the last spans before the program ends
+    table = Table(title="Circuit breaker: carrier_quote")
+    for column in ("Second", "State after", "Request"):
+        table.add_column(column)
+    for second, state, outcome in timeline:
+        table.add_row(str(second), state, outcome)
+    console.print(table)
+    for change in breaker.transitions:
+        console.print(f"t={change.at:g}s  {change.old} → {change.new}  ({change.reason})")
+    failed = sum(1 for _, _, outcome in timeline if outcome.startswith("failed"))
+    stale = sum(1 for _, _, outcome in timeline if outcome != "ok")
+    down = sum(1 for second in range(requests) if outage_start <= second < outage_end)
+    console.print(f"Calls that hit the broken API: {failed} (without the breaker: {down})")
+    console.print(f"Requests answered with the stale quote: {stale} of {requests}")
