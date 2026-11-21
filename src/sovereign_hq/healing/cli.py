@@ -1,6 +1,7 @@
 """`sovereign-hq heal ...`: the self-healing commands of Module 8."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -19,12 +20,20 @@ from sovereign_hq.healing.breaker import (
     stale_quote,
 )
 from sovereign_hq.healing.classify import classify, load_contracts, load_events
+from sovereign_hq.healing.diagnose import (
+    diagnose,
+    environment_snapshot,
+    latency_table,
+    postmortem_markdown,
+    sample_incident,
+    system_state,
+)
 from sovereign_hq.healing.heal import Healer, HealingFailed, HealReport, self_healing
 from sovereign_hq.healing.jobs import invoice_totals
 from sovereign_hq.healing.pipeline import PipelineError, ingest, write_clean
 from sovereign_hq.healing.sandbox import DockerSandbox
 from sovereign_hq.llm.client import LLM
-from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, step_span
+from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, read_spans, step_span
 
 heal_app = typer.Typer(help="Self-healing: classify failures, repair them, roll back safely.")
 console = Console()
@@ -211,3 +220,36 @@ def heal_ingest(
     target = settings.clean_dir / f"{file.stem}.csv"
     write_clean(target, report.rows)
     console.print(f"Clean file: {target}")
+
+
+@heal_app.command("diagnose")
+def heal_diagnose(
+    trace_id: Annotated[str | None, typer.Option(help="Trace ID (default: newest)")] = None,
+    sample: Annotated[bool, typer.Option(help="Use the recorded sample incident")] = False,
+    model: Annotated[bool, typer.Option(help="Let the model connect the evidence")] = True,
+) -> None:
+    """Find the root cause of a failed trace and write a Markdown post-mortem."""
+    settings = get_settings()
+    spans = sample_incident() if sample else read_spans(settings.spans_dir, trace_id)
+    if not any(span["status"] == "ERROR" for span in spans):
+        console.print("This trace has no failed step. Try `--sample` to see a recorded incident.")
+        return
+    table = Table(title="Latency by step")
+    for column in ("Step", "Count", "p50 ms", "p95 ms", "Errors"):
+        table.add_column(column)
+    for name, row in latency_table(spans).items():
+        table.add_row(
+            name, str(row["count"]), f"{row['p50_ms']:g}", f"{row['p95_ms']:g}", str(row["errors"])
+        )
+    console.print(table)
+    result = diagnose(LLM(settings) if model else None, spans)
+    for suspect in result.suspects:
+        console.print(f"Suspect: {suspect.name} at {suspect.start_ms:.0f} ms ({suspect.why})")
+    markdown = postmortem_markdown(result, environment_snapshot(), system_state())
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    target = settings.postmortems_dir / f"rca-{stamp}.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(markdown, encoding="utf-8")
+    console.print(f"[bold]Root cause:[/] {result.cause.root_cause_span} ({result.decided_by})")
+    console.print(result.cause.explanation)
+    console.print(f"Post-mortem: {target}")
