@@ -1,0 +1,10 @@
+{
+  "source": "carrier_quote",
+  "shape": {
+    "carrier_id": "str",
+    "currency": "str",
+    "price": "float",
+    "transit_days": "int",
+    "valid_until": "str"
+  }
+}

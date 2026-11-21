@@ -1,0 +1,10 @@
+[
+  {"id": "F-01", "source": "carrier_quote", "message": "HTTP 429 Too Many Requests from the carrier API", "status_code": 429},
+  {"id": "F-02", "source": "carrier_quote", "message": "Read timed out after 30 seconds"},
+  {"id": "F-03", "source": "carrier_quote", "message": "Quote could not be parsed", "payload": {"carrier_id": "CAR-03", "currency": "EUR", "price_eur": 1260.5, "transit_days": "4", "valid_until": "2026-12-01"}},
+  {"id": "F-04", "source": "dispatcher", "message": "Answer sent to the customer", "answer": "SHP-1001 is with carrier CAR-17 and arrives on 2026-11-20."},
+  {"id": "F-05", "source": "customs", "message": "Traceback (most recent call last): ... KeyError: 'hs_code'", "status_code": 500},
+  {"id": "F-06", "source": "carrier_quote", "message": "Quote received", "payload": {"carrier_id": "CAR-01", "currency": "EUR", "price": 655.0, "transit_days": 2, "valid_until": "2026-12-03"}},
+  {"id": "F-07", "source": "dispatcher", "message": "The customer says the answer felt odd, nothing else is known"},
+  {"id": "F-08", "source": "fx", "message": "Rate limit reached for model requests, retry in 20s"}
+]

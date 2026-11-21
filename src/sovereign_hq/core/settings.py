@@ -80,6 +80,8 @@ class Settings(BaseSettings):
     booking_margin: float = Field(default=0.12, ge=0, le=1)
     golden_dir: Path = Path("evals/golden")
     clusters_dir: Path = Path("reports/clusters")
+    contracts_dir: Path = Path("agents/contracts")
+    failures_file: Path = Path("data/seed/failures.json")
 
 
 @lru_cache
