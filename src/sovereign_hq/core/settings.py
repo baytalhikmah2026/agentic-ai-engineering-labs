@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     error_rate_limit: float = Field(default=0.05, ge=0, le=1)
     freeze_hours: float = Field(default=2.0, gt=0, le=168)
     issue_file: Path = Path("data/seed/issues/currency-case.txt")
+    hot_calls_per_day: int = Field(default=5000, ge=1)
+    cpu_dollars_per_hour: float = Field(default=0.05, gt=0)
+    max_payback_days: float = Field(default=30.0, gt=0)
 
 
 @lru_cache
