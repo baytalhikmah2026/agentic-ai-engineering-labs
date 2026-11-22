@@ -32,9 +32,23 @@ from sovereign_hq.healing.diagnose import (
     sample_incident,
     system_state,
 )
+from sovereign_hq.healing.evolve import (
+    benchmark,
+    cost_benefit,
+    make_quotes,
+    profile_hotspots,
+    propose_rewrite,
+    span_hotspots,
+)
 from sovereign_hq.healing.features import DeliveryLog, FeatureStore
-from sovereign_hq.healing.heal import Healer, HealingFailed, HealReport, self_healing
-from sovereign_hq.healing.jobs import invoice_totals
+from sovereign_hq.healing.heal import (
+    Healer,
+    HealingFailed,
+    HealReport,
+    function_source,
+    self_healing,
+)
+from sovereign_hq.healing.jobs import invoice_totals, lane_report
 from sovereign_hq.healing.pipeline import PipelineError, ingest, write_clean
 from sovereign_hq.healing.prbot import PRBot
 from sovereign_hq.healing.registry import (
@@ -46,6 +60,7 @@ from sovereign_hq.healing.registry import (
 )
 from sovereign_hq.healing.sandbox import DockerSandbox
 from sovereign_hq.llm.client import LLM
+from sovereign_hq.ops.costs import load_prices
 from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, read_spans, step_span
 
 heal_app = typer.Typer(help="Self-healing: classify failures, repair them, roll back safely.")
@@ -512,3 +527,59 @@ def heal_pr(
         console.print(f"Draft pull request: {pull.html_url}")
     finally:
         git("worktree", "remove", "--force", str(worktree), cwd=root)
+
+
+def hotspot_table(title: str, spots: list) -> Table:
+    table = Table(title=title)
+    for column in ("Where", "Calls", "Total ms", "Mean ms"):
+        table.add_column(column)
+    for spot in spots:
+        table.add_row(spot.name, str(spot.calls), f"{spot.total_ms:.1f}", f"{spot.mean_ms:.2f}")
+    return table
+
+
+@heal_app.command("evolve")
+def heal_evolve(
+    calls_per_day: Annotated[int | None, typer.Option(help="How often the function runs")] = None,
+) -> None:
+    """Find hot paths, let the optimizer agent rewrite one, race it, keep it only if it pays."""
+    settings = get_settings()
+    spans = spans_since(settings.spans_dir, datetime.fromtimestamp(0, UTC))
+    if spans:
+        console.print(hotspot_table("Agent hot spots (your traces)", span_hotspots(spans)))
+    shipments = list(SeedData(settings.data_dir).shipments.values())
+    state = {"quotes": make_quotes(shipments)}
+    spots = profile_hotspots(lane_report, state)
+    console.print(hotspot_table("Code hot spots (profile of the lane report)", spots))
+    llm = LLM(settings)
+    rewrite, prompt_tokens, completion_tokens = propose_rewrite(llm, function_source(lane_report))
+    token_cost = load_prices(settings.prices_file).cost(llm.model, prompt_tokens, completion_tokens)
+    console.print(f"Optimizer: {rewrite.explanation}")
+    console.print(f"Tokens: {prompt_tokens} + {completion_tokens}, cost ${token_cost:.6f}")
+    original = function_source(lane_report)
+    sandbox = DockerSandbox(timeout=120)
+    try:
+        race = benchmark(sandbox.run, original, rewrite.code, "lane_report", state)
+    except RuntimeError as error:
+        console.print(f"[red]The rewrite didn't run: {error}. Keeping the original.[/]")
+        raise typer.Exit(code=1) from error
+    console.print(
+        f"Race: original {race.original_ms:.2f} ms, rewrite {race.candidate_ms:.2f} ms "
+        f"({race.speedup:.1f}x), same result: {'yes' if race.same else 'NO'}"
+    )
+    verdict = cost_benefit(
+        race,
+        token_cost,
+        calls_per_day or settings.hot_calls_per_day,
+        settings.cpu_dollars_per_hour,
+        settings.max_payback_days,
+    )
+    if verdict.accept:
+        console.print(
+            f"[green]Keep it:[/] saves ${verdict.daily_saving:.4f} a day, "
+            f"pays back its tokens in {verdict.payback_days:.2f} days."
+        )
+        console.print(rewrite.code, markup=False, highlight=False)
+        console.print("Turn it into a reviewed change with `sovereign-hq heal pr` (Lab 79).")
+    else:
+        console.print(f"[yellow]Keep the original:[/] {'; '.join(verdict.reasons)}")
