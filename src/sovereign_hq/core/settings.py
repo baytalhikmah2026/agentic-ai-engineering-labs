@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     clean_dir: Path = Path("data/state/clean")
     postmortems_dir: Path = Path("reports/postmortems")
     features_db: Path = Path("data/state/features.duckdb")
+    github_token: SecretStr = SecretStr("")
+    github_repo: str = ""
+    ci_dir: Path = Path("reports/ci")
+    ci_logs_dir: Path = Path("data/seed/ci_logs")
+    max_ci_retries: int = Field(default=1, ge=0, le=3)
 
 
 @lru_cache

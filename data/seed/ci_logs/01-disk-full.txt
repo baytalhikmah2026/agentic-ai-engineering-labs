@@ -1,0 +1,9 @@
+2026-11-21T09:14:02.1184411Z ##[group]Run uv python install 3.13.18
+2026-11-21T09:14:02.1190007Z uv python install 3.13.18
+2026-11-21T09:14:02.1190881Z uv sync --locked
+2026-11-21T09:14:04.5521370Z Installed Python 3.13.18 in 1.92s
+2026-11-21T09:14:05.0137512Z Resolved 149 packages in 12ms
+2026-11-21T09:14:19.8803154Z error: Failed to install: onnxruntime-1.32.0-cp313-cp313-manylinux_2_27_x86_64.whl
+2026-11-21T09:14:19.8804216Z   Caused by: failed to write to file `/home/runner/.cache/uv/archive-v0/onnxruntime/capi/libonnxruntime.so`
+2026-11-21T09:14:19.8804852Z   Caused by: No space left on device (os error 28)
+2026-11-21T09:14:19.9017333Z ##[error]Process completed with exit code 2.
