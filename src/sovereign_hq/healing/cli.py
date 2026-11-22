@@ -33,6 +33,13 @@ from sovereign_hq.healing.features import DeliveryLog, FeatureStore
 from sovereign_hq.healing.heal import Healer, HealingFailed, HealReport, self_healing
 from sovereign_hq.healing.jobs import invoice_totals
 from sovereign_hq.healing.pipeline import PipelineError, ingest, write_clean
+from sovereign_hq.healing.registry import (
+    DeployFrozen,
+    Registry,
+    check_health,
+    simulated_traffic,
+    spans_since,
+)
 from sovereign_hq.healing.sandbox import DockerSandbox
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.ops.tracing import TRACER_NAME, make_provider, read_spans, step_span
@@ -356,3 +363,96 @@ def heal_ci(
         line = evidence if len(evidence) <= 70 else evidence[:67] + "..."
         table.add_row(job.job_name, diagnosis.verdict, diagnosis.decided_by, line, action)
     console.print(table)
+
+
+registry_app = typer.Typer(help="Agent releases: deploy, watch, roll back, freeze.")
+heal_app.add_typer(registry_app, name="registry")
+
+
+@registry_app.command("deploy")
+def registry_deploy(
+    profile: Annotated[str, typer.Option(help="Personnel file name")] = "dispatcher",
+    model: Annotated[str | None, typer.Option(help="Chat model (default: SHQ_CHAT_MODEL)")] = None,
+    sampling: Annotated[str, typer.Option(help="logic, balanced or creative")] = "logic",
+) -> None:
+    """Register a new release of an agent configuration and make it the active one."""
+    settings = get_settings()
+    path = settings.profiles_dir / f"{profile}.yaml"
+    if not path.exists() or sampling not in ("logic", "balanced", "creative"):
+        console.print("[red]Unknown personnel file or sampling preset.[/]")
+        raise typer.Exit(code=1)
+    registry = Registry(settings.registry_file)
+    try:
+        release = registry.deploy(
+            profile, path, model or settings.chat_model, sampling, datetime.now(UTC)
+        )
+    except DeployFrozen as error:
+        console.print(f"[red]Deploy refused: {error}[/]")
+        raise typer.Exit(code=1) from error
+    console.print(
+        f"Deployed {release.version}: {release.profile} on {release.model}, "
+        f"sampling {release.sampling}, hash {release.config_hash}"
+    )
+
+
+@registry_app.command("watch")
+def registry_watch(
+    simulate: Annotated[str | None, typer.Option(help="good or bad: practice traffic")] = None,
+) -> None:
+    """Health sentinel for the active release: keep it, or roll back and freeze."""
+    settings = get_settings()
+    registry = Registry(settings.registry_file)
+    active = registry.active
+    if active is None:
+        console.print("Nothing deployed yet. Run `sovereign-hq heal registry deploy` first.")
+        return
+    if simulate in ("good", "bad"):
+        spans = simulated_traffic(active.version, simulate == "good")
+    else:
+        spans = spans_since(settings.spans_dir, active.created_at)
+    health = check_health(spans, settings.p99_limit_ms, settings.error_rate_limit)
+    console.print(
+        f"{active.version}: {health.calls} calls, p99 {health.p99_ms:.0f} ms, "
+        f"errors {health.error_rate:.0%}"
+    )
+    if health.healthy:
+        registry.mark_good()
+        console.print(f"[green]{active.version} is healthy and marked good.[/]")
+        return
+    if health.calls < 10:
+        console.print(f"Not enough traffic to judge yet ({health.problems[0]}).")
+        return
+    reason = f"{active.version} unhealthy: {'; '.join(health.problems)}"
+    target = registry.rollback(reason, datetime.now(UTC), settings.freeze_hours)
+    if target is None:
+        console.print(f"[red]{reason}. No earlier good release to return to: call a person![/]")
+    else:
+        console.print(f"[red]{reason}[/]")
+        console.print(f"Rolled back: active release is now {target.version}.")
+    console.print(f"Deploys frozen for {settings.freeze_hours:g} hours.")
+
+
+@registry_app.command("status")
+def registry_status() -> None:
+    """All releases, the active pointer and any freeze."""
+    registry = Registry(get_settings().registry_file)
+    table = Table(title="Agent releases")
+    for column in ("Version", "Profile", "Model", "Sampling", "Hash", "Status", "Active"):
+        table.add_column(column)
+    for item in registry.state.releases:
+        active = "yes" if item.version == registry.state.active else ""
+        table.add_row(
+            item.version, item.profile, item.model, item.sampling, item.config_hash,
+            item.status, active,
+        )  # fmt: skip
+    console.print(table)
+    freeze = registry.frozen(datetime.now(UTC))
+    if freeze:
+        console.print(f"Frozen until {freeze.until:%Y-%m-%d %H:%M} UTC: {freeze.reason}")
+
+
+@registry_app.command("unfreeze")
+def registry_unfreeze() -> None:
+    """A person has looked: allow deploys again."""
+    Registry(get_settings().registry_file).unfreeze()
+    console.print("Freeze lifted. Deploys are allowed again.")
