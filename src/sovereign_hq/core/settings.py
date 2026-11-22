@@ -96,6 +96,7 @@ class Settings(BaseSettings):
     p99_limit_ms: float = Field(default=3000.0, gt=0)
     error_rate_limit: float = Field(default=0.05, ge=0, le=1)
     freeze_hours: float = Field(default=2.0, gt=0, le=168)
+    issue_file: Path = Path("data/seed/issues/currency-case.txt")
 
 
 @lru_cache

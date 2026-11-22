@@ -1,0 +1,8 @@
+Invoice job crashes on lower-case currency codes
+
+The invoice job (invoice_totals) crashes with KeyError when a partner writes the currency code
+in lower case, such as "aed" on INV-503. The Lab 72 healer patched it while running, but the fix
+was never saved in the code.
+
+Make it permanent in src/sovereign_hq/healing/jobs.py: look up the rate with the upper-case
+currency code. Add a test in tests/test_jobs.py with one lower-case invoice.
