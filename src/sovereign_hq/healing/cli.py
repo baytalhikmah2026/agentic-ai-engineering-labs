@@ -1,6 +1,9 @@
 """`sovereign-hq heal ...`: the self-healing commands of Module 8."""
 
 import json
+import re
+import subprocess
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
@@ -33,6 +36,7 @@ from sovereign_hq.healing.features import DeliveryLog, FeatureStore
 from sovereign_hq.healing.heal import Healer, HealingFailed, HealReport, self_healing
 from sovereign_hq.healing.jobs import invoice_totals
 from sovereign_hq.healing.pipeline import PipelineError, ingest, write_clean
+from sovereign_hq.healing.prbot import PRBot
 from sovereign_hq.healing.registry import (
     DeployFrozen,
     Registry,
@@ -456,3 +460,55 @@ def registry_unfreeze() -> None:
     """A person has looked: allow deploys again."""
     Registry(get_settings().registry_file).unfreeze()
     console.print("Freeze lifted. Deploys are allowed again.")
+
+
+def git(*args: str, cwd: Path | None = None) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+@heal_app.command("pr")
+def heal_pr(
+    issue: Annotated[Path | None, typer.Option(help="Bug report as a text file")] = None,
+    open_pr: Annotated[bool, typer.Option(help="Push the branch and open a draft PR")] = False,
+) -> None:
+    """Fix a bug report in a separate worktree, check it with ruff and pytest, offer it as a PR."""
+    settings = get_settings()
+    text = (issue or settings.issue_file).read_text(encoding="utf-8")
+    title = text.strip().splitlines()[0]
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40]
+    branch = f"bot/{slug}-{datetime.now(UTC):%Y%m%d%H%M%S}"
+    root = Path(git("rev-parse", "--show-toplevel"))
+    worktree = Path(tempfile.mkdtemp(prefix="shq-bot-")) / "work"
+    git("worktree", "add", "-q", "-b", branch, str(worktree), "HEAD", cwd=root)
+    try:
+        result = PRBot(LLM(settings), root).fix(text, worktree)
+        for number, check in enumerate(result.rounds, start=1):
+            colour = "green" if check.ok else "yellow"
+            console.print(f"[{colour}]Round {number}:[/] {check.output.splitlines()[-1]}")
+        if not result.ok or result.changeset is None:
+            console.print("[red]No fix passed the checks. Nothing is pushed.[/]")
+            if result.rounds:
+                console.print(result.rounds[-1].output, markup=False, highlight=False)
+            raise typer.Exit(code=1)
+        console.print(f"[bold]{result.changeset.title}[/]")
+        git("add", "-A", cwd=worktree)  # new test files count too
+        console.print(git("diff", "--cached", "--stat", cwd=worktree), markup=False)
+        if not open_pr:
+            console.print(f"Checks passed on branch {branch}. Add --open-pr to send it to GitHub.")
+            return
+        token = settings.github_token.get_secret_value()
+        if not token or not settings.github_repo:
+            console.print("[red]Set SHQ_GITHUB_TOKEN and SHQ_GITHUB_REPO in .env first.[/]")
+            raise typer.Exit(code=1)
+        git("commit", "-q", "-m", result.changeset.title, cwd=worktree)
+        git("push", "-q", "-u", "origin", branch, cwd=worktree)
+        pull = GitHubCI(token, settings.github_repo).repo.create_pull(
+            base="main", head=branch, title=result.changeset.title,
+            body=result.changeset.body + "\n\n_Opened by the Sovereign HQ PR bot. "
+            "ruff and pytest passed in a clean worktree. Please review before merging._",
+            draft=True,
+        )  # fmt: skip
+        console.print(f"Draft pull request: {pull.html_url}")
+    finally:
+        git("worktree", "remove", "--force", str(worktree), cwd=root)
