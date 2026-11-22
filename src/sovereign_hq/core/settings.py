@@ -92,6 +92,10 @@ class Settings(BaseSettings):
     ci_dir: Path = Path("reports/ci")
     ci_logs_dir: Path = Path("data/seed/ci_logs")
     max_ci_retries: int = Field(default=1, ge=0, le=3)
+    registry_file: Path = Path("data/state/registry.json")
+    p99_limit_ms: float = Field(default=3000.0, gt=0)
+    error_rate_limit: float = Field(default=0.05, ge=0, le=1)
+    freeze_hours: float = Field(default=2.0, gt=0, le=168)
 
 
 @lru_cache
