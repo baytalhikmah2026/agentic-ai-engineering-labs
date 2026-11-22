@@ -1,0 +1,5 @@
+2026-11-21T13:05:00.0011873Z ##[group]Run uv run sovereign-hq ops eval-ci
+2026-11-21T13:05:00.0016210Z uv run sovereign-hq ops eval-ci
+2026-11-21T13:05:02.7718034Z Loading 52 scenarios and 52 recorded answers
+2026-11-21T13:11:00.0042391Z ##[error]The operation was canceled.
+2026-11-21T13:11:00.0080014Z Cleaning up orphan processes

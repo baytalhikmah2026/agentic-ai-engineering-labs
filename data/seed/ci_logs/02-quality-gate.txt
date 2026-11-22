@@ -1,0 +1,5 @@
+2026-11-21T10:02:11.4410021Z ##[group]Run uv run sovereign-hq ops eval-ci
+2026-11-21T10:02:11.4415530Z uv run sovereign-hq ops eval-ci
+2026-11-21T10:02:13.9012287Z Accuracy 93.8 (baseline 98.4, allowed drop 2.0) over 52 scenarios.
+2026-11-21T10:02:13.9015561Z Quality gate FAILED: the agents got worse. Do not merge.
+2026-11-21T10:02:14.0123314Z ##[error]Process completed with exit code 1.

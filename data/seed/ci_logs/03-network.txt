@@ -1,0 +1,9 @@
+2026-11-21T11:30:40.2219910Z ##[group]Run uv python install 3.13.18
+2026-11-21T11:30:40.2224481Z uv python install 3.13.18
+2026-11-21T11:30:40.2225103Z uv sync --locked
+2026-11-21T11:30:42.6610055Z Installed Python 3.13.18 in 2.01s
+2026-11-21T11:31:13.1180376Z error: Failed to fetch: `https://files.pythonhosted.org/packages/pydantic_core-2.50.4.tar.gz`
+2026-11-21T11:31:13.1181021Z   Caused by: Request failed after 3 retries
+2026-11-21T11:31:13.1181650Z   Caused by: error sending request for url (https://files.pythonhosted.org/packages/pydantic_core-2.50.4.tar.gz)
+2026-11-21T11:31:13.1182207Z   Caused by: Connection timed out (os error 110)
+2026-11-21T11:31:13.1390054Z ##[error]Process completed with exit code 2.

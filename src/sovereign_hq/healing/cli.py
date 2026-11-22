@@ -19,6 +19,7 @@ from sovereign_hq.healing.breaker import (
     Transition,
     stale_quote,
 )
+from sovereign_hq.healing.ci import GitHubCI, RetryGate, classify_log, sample_jobs
 from sovereign_hq.healing.classify import classify, load_contracts, load_events
 from sovereign_hq.healing.diagnose import (
     diagnose,
@@ -310,3 +311,48 @@ def heal_features(
         console.print(table)
     finally:
         store.close()
+
+
+@heal_app.command("ci")
+def heal_ci(
+    offline: Annotated[bool, typer.Option(help="Practise on the saved logs")] = False,
+    limit: Annotated[int, typer.Option(min=1, max=20, help="Failed runs to read")] = 3,
+    apply: Annotated[bool, typer.Option(help="Really re-run infrastructure flaws")] = False,
+    model: Annotated[bool, typer.Option(help="Ask the model about unclear logs")] = True,
+) -> None:
+    """Read failed GitHub Actions jobs, sort code bugs from infrastructure flaws, re-run safely."""
+    settings = get_settings()
+    gate = RetryGate(settings.ci_dir / "retries.json", settings.max_ci_retries)
+    ci = None
+    if offline:
+        jobs = sample_jobs(settings.ci_logs_dir)
+    else:
+        token = settings.github_token.get_secret_value()
+        if not token or not settings.github_repo:
+            console.print("[red]Set SHQ_GITHUB_TOKEN and SHQ_GITHUB_REPO in .env, or --offline.[/]")
+            raise typer.Exit(code=1)
+        ci = GitHubCI(token, settings.github_repo)
+        jobs = ci.failed_jobs(limit)
+    if not jobs:
+        console.print("No failed runs. All green!")
+        return
+    llm = LLM(settings) if model else None
+    table = Table(title=f"{len(jobs)} failed job(s)")
+    for column in ("Job", "Verdict", "By", "Deciding line", "Action"):
+        table.add_column(column)
+    for job in jobs:
+        diagnosis = classify_log(job.log, llm)
+        allowed, why = gate.decide(job, diagnosis)
+        if allowed and apply:
+            if ci is not None:
+                ci.rerun(job.run_id)
+            gate.record(job, diagnosis)
+            action = "re-run started" if ci is not None else "re-run (practice)"
+        elif allowed:
+            action = "would re-run (add --apply)"
+        else:
+            action = why
+        evidence = diagnosis.evidence
+        line = evidence if len(evidence) <= 70 else evidence[:67] + "..."
+        table.add_row(job.job_name, diagnosis.verdict, diagnosis.decided_by, line, action)
+    console.print(table)
