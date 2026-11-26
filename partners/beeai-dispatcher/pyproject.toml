@@ -1,0 +1,32 @@
+[project]
+name = "beeai-dispatcher"
+version = "0.1.0"
+description = "Levant Freight Brokers' BeeAI agent, served over A2A to Caravan's headquarters"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "a2a-sdk[http-server]==1.3.0",
+    "beeai-framework==0.1.86",
+    "uvicorn==0.54.0",
+]
+
+[project.scripts]
+beeai-dispatcher = "beeai_dispatcher.server:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
