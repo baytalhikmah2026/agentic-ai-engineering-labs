@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     a2a_public_url: str = "http://localhost:8300"
     partners_dir: Path = Path("agents/partners")
     deals_file: Path = Path("data/state/federation/deals.json")
+    signed_contracts_dir: Path = Path("data/state/federation/contracts")
 
 
 @lru_cache
