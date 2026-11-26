@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from a2a.helpers import (
@@ -26,9 +27,11 @@ from a2a.types import (
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
+from sovereign_hq.federation import coldchain
 from sovereign_hq.federation.card import build_card, identity_extension
 from sovereign_hq.federation.contract import (
     Contract,
+    Terms,
     countersign,
     fingerprint,
     signature_valid,
@@ -44,7 +47,10 @@ from sovereign_hq.federation.negotiation import (
     quote,
     sign_bid,
 )
+from sovereign_hq.federation.poe import WORKLOAD, run_attested, simulated_logger
 from sovereign_hq.federation.ux import CLAIMS_EXT, ModalShift, png_size, render, wav_seconds
+from sovereign_hq.trust.enclave import Enclave
+from sovereign_hq.trust.hardware import SimulatedCPU
 
 CMR_SDR_PER_KG = 8.33  # the CMR convention's limit on a road carrier's liability
 
@@ -105,11 +111,18 @@ class CarrierDesk(AgentExecutor):
         profile: PartnerProfile,
         key: Ed25519PrivateKey,
         say: Callable[[str], None] = lambda text: None,
+        trust_dir: Path | None = None,
     ) -> None:
         self.profile = profile
         self.key = key
         self.book = DealBook(profile.capacity_kg)
         self.issued: dict[str, Bid] = {}
+        self.booked: dict[str, Terms] = {}
+        self.enclave = (
+            Enclave(SimulatedCPU(trust_dir), WORKLOAD, Path(coldchain.__file__))
+            if trust_dir is not None
+            else None
+        )
         self.claims: dict[str, dict[str, Any]] = {}
         self.say = say
 
@@ -119,6 +132,8 @@ class CarrierDesk(AgentExecutor):
             return self.on_probe(data, now)
         if data.get("kind") == "commit":
             return self.on_commit(data, now)
+        if data.get("kind") == "execute":
+            return self.on_execute(data)
         return {"kind": "error", "reason": f"unknown message kind {data.get('kind')!r}"}
 
     def on_probe(self, data: dict[str, Any], now: datetime) -> dict[str, Any]:
@@ -174,8 +189,23 @@ class CarrierDesk(AgentExecutor):
         except InvalidTransition:
             return refuse("this offer is no longer open")
         signed = countersign(contract, self.key)
+        self.booked[expected] = contract.terms
         self.say(f"COMMIT {contract.terms.contract_id}: countersigned {expected[:16]}...")
         return {"kind": "countersigned", "contract": signed.model_dump(mode="json")}
+
+    def on_execute(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Run the cold-chain check for a booked contract inside the enclave, with proof."""
+        contract_fingerprint = str(data.get("contract_fingerprint", ""))
+        terms = self.booked.get(contract_fingerprint)
+        if terms is None:
+            return {"kind": "refused", "reason": "no booked contract with this fingerprint"}
+        if self.enclave is None:
+            return {"kind": "refused", "reason": "this desk has no enclave"}
+        trip = datetime.fromisoformat(terms.deliver_by) - datetime.fromisoformat(terms.pickup_at)
+        readings = simulated_logger(contract_fingerprint, int(trip.total_seconds() // 3600))
+        proof = run_attested(self.enclave, readings, contract_fingerprint, str(data.get("nonce")))
+        self.say(f"EXECUTE {WORKLOAD} for {contract_fingerprint[:16]}...: attested")
+        return {"kind": "attested", **proof.model_dump()}
 
     @staticmethod
     def collect(report: dict[str, Any], message: Message) -> None:

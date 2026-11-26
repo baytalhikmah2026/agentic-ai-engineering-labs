@@ -21,6 +21,7 @@ from rich.table import Table
 from sovereign_hq.core.ids import new_id
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
+from sovereign_hq.federation import coldchain
 from sovereign_hq.federation.card import card_json, hq_card, sign_card
 from sovereign_hq.federation.carrier import CarrierDesk, partner_card
 from sovereign_hq.federation.contract import load_contract, save_contract, verify_contract
@@ -28,6 +29,7 @@ from sovereign_hq.federation.deals import DealLedger
 from sovereign_hq.federation.discovery import ask_agent, crawl
 from sovereign_hq.federation.keys import agent_key
 from sovereign_hq.federation.negotiation import Decline, load_partner, probe_for
+from sovereign_hq.federation.poe import WORKLOAD, PlatformPins, check_proof
 from sovereign_hq.federation.registry import (
     RegistryError,
     RegistryStore,
@@ -42,10 +44,13 @@ from sovereign_hq.federation.requester import (
     accept_offer,
     report_damage,
     request_bid,
+    request_proof,
 )
 from sovereign_hq.federation.server import TrackingDesk, build_app
 from sovereign_hq.federation.trip import plan_trip
 from sovereign_hq.federation.ux import UserPrefs
+from sovereign_hq.trust.attestation import TrustPolicy, Verifier
+from sovereign_hq.trust.hardware import measure
 
 fed_app = typer.Typer(help="Federation: talk to partner companies' agents over A2A.")
 console = Console()
@@ -112,7 +117,8 @@ def fed_partner(
     profile = load_partner(settings.partners_dir, partner_id)
     key = agent_key(settings.federation_dir, profile.partner_id)
     card = sign_card(partner_card(profile), key, profile.public_url)
-    desk = CarrierDesk(profile, key, say=console.print)
+    trust_dir = settings.federation_dir / "trust" / profile.partner_id
+    desk = CarrierDesk(profile, key, say=console.print, trust_dir=trust_dir)
     listen_port = port or int(profile.public_url.rsplit(":", 1)[1])
     console.print(f"{profile.name} ({profile.country}) at {profile.public_url}")
     uvicorn.run(build_app(card, desk, key.public_key()), host=host, port=listen_port)
@@ -427,3 +433,44 @@ def fed_review(
             continue
         trust = f"{answer['reputation']:.2f} ({answer['reviews']} reviews)"
         console.print(f"{url}: accepted, trust now {trust}")
+
+
+@fed_app.command("prove")
+def fed_prove(
+    contract_file: Annotated[Path, typer.Argument(help="A booked contract with the carrier")],
+) -> None:
+    """Have the carrier run the cold-chain check in its enclave; pay only for proven work."""
+    settings = get_settings()
+    contract = load_contract(contract_file)
+    url = contract.terms.provider_url
+    expected = measure(Path(coldchain.__file__).read_bytes())
+    verifier = Verifier(TrustPolicy(allowed_measurements={WORKLOAD: [expected]}, max_age_s=120))
+    nonce = verifier.challenge()
+    try:
+        proof = asyncio.run(request_proof(contract, nonce))
+    except (A2AError, PartnerProblem, httpx.HTTPError) as error:
+        console.print(f"[red]No proof: {error}[/]")
+        raise typer.Exit(code=1) from error
+    platform = proof.quote().platform_key
+    if not PlatformPins(settings.federation_dir / "platforms.json").pin(url, platform):
+        console.print(f"[red]Payment held: {url} answered from a different chip than before.[/]")
+        raise typer.Exit(code=1)
+    verifier.policy.trusted_platforms.append(platform)
+    problems = check_proof(proof, verifier, contract.fingerprint, nonce)
+    table = Table(title=f"Cold-chain check for {contract.terms.contract_id}")
+    table.add_column("Item")
+    table.add_column("Value")
+    for name, value in proof.result().items():
+        table.add_row(name, str(value))
+    manifest = proof.manifest()
+    table.add_row("code measurement", f"{manifest.code_measurement[:16]}...")
+    table.add_row("input hash", f"{manifest.input_hash[:16]}...")
+    console.print(table)
+    if problems:
+        console.print(f"[red]Payment held: {'; '.join(problems)}[/]")
+        raise typer.Exit(code=1)
+    if not proof.result()["compliant"]:
+        console.print("[yellow]Proof verified, but the cold chain broke: payment on hold.[/]")
+        return
+    console.print("[green]Proof verified:[/] our published check ran on the pinned chip.")
+    console.print(f"Payment for {contract.terms.contract_id} released.")
