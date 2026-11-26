@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -32,6 +32,7 @@ from sovereign_hq.federation.registry import (
 )
 from sovereign_hq.federation.requester import PartnerProblem, accept_offer, request_bid
 from sovereign_hq.federation.server import TrackingDesk, build_app
+from sovereign_hq.federation.trip import plan_trip
 
 fed_app = typer.Typer(help="Federation: talk to partner companies' agents over A2A.")
 console = Console()
@@ -251,3 +252,78 @@ def fed_find(
         lanes = [tag.removeprefix("lane:") for tag in item.tags if tag.startswith("lane:")]
         table.add_row(item.name, item.country, item.registry, item.url, "\n".join(lanes))
     console.print(table)
+
+
+@fed_app.command("trip")
+def fed_trip(
+    registry: Annotated[str, typer.Argument(help="The registry to ask first")],
+    shipment: Annotated[str, typer.Option(help="Seed shipment whose lane we plan")] = "SHP-1001",
+    via: Annotated[list[str] | None, typer.Option(help="Hub between legs (repeatable)")] = None,
+    deadline_days: Annotated[float, typer.Option(help="Days until delivery")] = 14,
+    book: Annotated[bool, typer.Option(help="Sign contracts for every leg")] = False,
+) -> None:
+    """Plan a multi-country trip leg by leg through the registries, and book it with --book."""
+    settings = get_settings()
+    seed = SeedData(settings.data_dir)
+    row = seed.shipments[shipment]
+    stops = [row["origin"], *(via or ["Istanbul TR"]), row["destination"]]
+    now = datetime.now(UTC)
+
+    async def find(skill: str, lane: str) -> list[str]:
+        listings = await asyncio.to_thread(find_agents, registry, skill, lane, "", 1)
+        return [listing.url for listing in listings]
+
+    plan = asyncio.run(
+        plan_trip(
+            stops,
+            int(row["weight_kg"]),
+            row["temperature_controlled"] == "true",
+            now + timedelta(days=deadline_days),
+            seed.customs_rules,
+            now,
+            find,
+            request_bid,
+        )
+    )
+    table = Table(title=f"Trip {' -> '.join(stops)}")
+    for column in ("Leg", "Carrier", "Price EUR", "Pickup (UTC)", "Arrival (UTC)", "Refused"):
+        table.add_column(column)
+    for leg in plan.legs:
+        refused = "; ".join(leg.refusals)
+        if leg.chosen is None:
+            table.add_row(f"{leg.origin} -> {leg.destination}", "-", "-", "-", "-", refused)
+            continue
+        bid = leg.chosen[1]
+        table.add_row(
+            f"{leg.origin} -> {leg.destination}",
+            bid.provider,
+            f"{bid.price_eur:.2f}",
+            f"{bid.pickup_at:%m-%d %H:%M}",
+            f"{bid.eta:%m-%d %H:%M}",
+            refused,
+        )
+    console.print(table)
+    if plan.delivered_at:
+        delivered = f"{plan.delivered_at:%Y-%m-%d %H:%M}"
+        console.print(f"Total {plan.total_eur:.2f} EUR, delivered after customs {delivered} UTC")
+    console.print(f"Documents: {', '.join(plan.documents)}")
+    if not plan.bookable:
+        console.print(f"[red]Not bookable: {'; '.join(plan.problems)}[/]")
+        raise typer.Exit(code=1)
+    if not book:
+        console.print("Plan only. Run again with --book to sign a contract for every leg.")
+        return
+    ledger = DealLedger(settings.deals_file)
+    key = agent_key(settings.federation_dir, "hq")
+    for leg in plan.legs:
+        assert leg.chosen is not None
+        url, bid, token = leg.chosen
+        ledger.record_offer(url, bid, token)
+        try:
+            contract = asyncio.run(accept_offer(url, bid, key))
+        except (PartnerProblem, KeyError, httpx.HTTPError) as error:
+            console.print(f"[red]Booking stopped at {leg.origin} -> {leg.destination}: {error}[/]")
+            raise typer.Exit(code=1) from error
+        ledger.move(bid.bid_id, "accepted")
+        path = save_contract(settings.signed_contracts_dir, contract)
+        console.print(f"[green]Booked[/] {leg.origin} -> {leg.destination}, {bid.provider}: {path}")
