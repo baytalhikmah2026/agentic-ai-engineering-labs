@@ -104,6 +104,8 @@ class Settings(BaseSettings):
     a2a_host: str = "127.0.0.1"
     a2a_port: int = Field(default=8300, ge=1024, le=65535)
     a2a_public_url: str = "http://localhost:8300"
+    partners_dir: Path = Path("agents/partners")
+    deals_file: Path = Path("data/state/federation/deals.json")
 
 
 @lru_cache
