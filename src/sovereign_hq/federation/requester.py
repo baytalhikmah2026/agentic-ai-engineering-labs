@@ -1,13 +1,19 @@
 """Caravan's side of a negotiation: check the partner, PROBE, verify the BID, sign the contract."""
 
+from dataclasses import dataclass
+
 import httpx
 import jwt
+from a2a.client import Client, ClientConfig, ClientFactory
+from a2a.helpers import get_data_parts, new_data_part, new_message, new_raw_part, new_text_part
+from a2a.types import Message, Role, SendMessageConfiguration, SendMessageRequest, Task, TaskState
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from sovereign_hq.federation.contract import Contract, open_contract, verify_contract
 from sovereign_hq.federation.discovery import discover, fetch_jwks, send_data
 from sovereign_hq.federation.keys import key_from_jwks
 from sovereign_hq.federation.negotiation import NEGOTIATION_EXT, Bid, Decline, Probe, verify_bid
+from sovereign_hq.federation.ux import CLAIMS_EXT, ModalShift, UserPrefs, shift_answer
 
 
 class PartnerProblem(RuntimeError):
@@ -52,3 +58,51 @@ async def accept_offer(partner_url: str, bid: Bid, key: Ed25519PrivateKey) -> Co
     published = await fetch_jwks(partner_url)
     key_from_jwks(published, signed.provider_signature.kid)  # KeyError: a key they don't publish
     return signed
+
+
+@dataclass
+class ClaimOutcome:
+    task: Task
+    shift: ModalShift | None = None
+    note: str = ""
+
+
+async def send_task(client: Client, message: Message, config: SendMessageConfiguration) -> Task:
+    request = SendMessageRequest(message=message, configuration=config)
+    async for response in client.send_message(request):
+        if response.HasField("task"):
+            return response.task
+    raise PartnerProblem("the partner answered without a task")
+
+
+async def report_damage(
+    contract: Contract, text: str, prefs: UserPrefs, photo: bytes | None, voice: bytes | None
+) -> ClaimOutcome:
+    """Open a claim with the carrier of a contract; answer its modal shift if the user allows."""
+    async with httpx.AsyncClient(timeout=60) as http:
+        factory = ClientFactory(ClientConfig(streaming=False, httpx_client=http))
+        client = await factory.create_from_url(contract.terms.provider_url)
+        config = SendMessageConfiguration(accepted_output_modes=prefs.accepted_modes())
+        ids = {"contract_id": contract.terms.contract_id, "weight_kg": contract.terms.weight_kg}
+        parts = [new_text_part(text), new_data_part(ids)]
+        if voice is not None:
+            parts.append(new_raw_part(voice, media_type="audio/wav", filename="driver-note.wav"))
+        first = new_message(parts, role=Role.ROLE_USER)
+        first.extensions.append(CLAIMS_EXT)
+        task = await send_task(client, first, config)
+        if task.status.state != TaskState.TASK_STATE_INPUT_REQUIRED:
+            return ClaimOutcome(task)
+        shift = ModalShift.model_validate(get_data_parts(task.status.message.parts)[0])
+        mode = shift_answer(prefs, shift)
+        if mode is None:
+            return ClaimOutcome(task, shift, "not answered: your preferences don't allow it")
+        if photo is None:
+            return ClaimOutcome(task, shift, "no photo to send: add --photo")
+        follow = new_message(
+            [new_raw_part(photo, media_type=mode, filename="damage.png")],
+            context_id=task.context_id,
+            task_id=task.id,
+            role=Role.ROLE_USER,
+        )
+        follow.extensions.append(CLAIMS_EXT)
+        return ClaimOutcome(await send_task(client, follow, config), shift)
