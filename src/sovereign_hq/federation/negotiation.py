@@ -35,6 +35,7 @@ class Probe(BaseModel):
     temperature_controlled: bool
     deadline: datetime
     max_price_eur: float | None = Field(default=None, gt=0)
+    ready_at: datetime | None = None  # the goods can't be picked up before this
 
 
 class Bid(BaseModel):
@@ -139,6 +140,8 @@ def quote(profile: PartnerProfile, probe: Probe, now: datetime) -> Bid | Decline
     if probe.temperature_controlled and not profile.temperature_controlled:
         return decline("we have no temperature-controlled equipment")
     pickup = now + timedelta(hours=LOADING_HOURS)
+    if probe.ready_at is not None and probe.ready_at > pickup:
+        pickup = probe.ready_at
     eta = pickup + timedelta(hours=lane.hours)
     if eta > probe.deadline:
         return decline(f"our earliest arrival {eta:%Y-%m-%d %H:%M} misses the deadline")

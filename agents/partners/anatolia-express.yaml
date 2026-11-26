@@ -1,0 +1,20 @@
+# Anatolia Express: dry road freight between Europe, Turkey and the Gulf (no refrigeration).
+# Its agent answers Caravan's PROBEs with signed BIDs.
+partner_id: anatolia-express
+name: Anatolia Express Freight Desk
+organization: Anatolia Express
+country: TR
+website: https://anatolia-express.example
+public_url: http://localhost:8303
+temperature_controlled: false
+lanes:
+  - {origin: Rotterdam NL, destination: Istanbul TR, distance_km: 3050, hours: 66}
+  - {origin: Istanbul TR, destination: Dubai AE, distance_km: 4300, hours: 100}
+rate_eur_per_tonne_km: 0.08   # what moving one tonne one kilometre costs us
+handling_eur: 90              # loading and paperwork per shipment
+capacity_kg: 12000            # free trailer space this week
+margin: 0.10                  # our normal profit on top of cost
+min_margin: 0.03              # we never go below this
+bid_ttl_minutes: 15           # how long an offer stays valid
+on_time_pct: 90
+penalty_eur_per_hour: 8       # what we pay for every hour late

@@ -1,5 +1,16 @@
 name: sovereign-hq
 
+# Shared settings of the three partner carriers' agents (profile "partners")
+x-partner: &partner
+  build:
+    context: .
+    dockerfile: infra/federation/Dockerfile
+  image: sovereign-hq/partner:dev
+  profiles: ["partners"]
+  volumes:
+    - partner-keys:/app/data/state/federation
+  restart: unless-stopped
+
 services:
   ollama:
     image: ollama/ollama:0.40.16
@@ -60,8 +71,30 @@ services:
     volumes:
       - phoenix-data:/mnt/data
 
+  partner-nl:
+    <<: *partner
+    container_name: shq-partner-nl
+    command: ["partner", "delta-cold", "--host", "0.0.0.0"]
+    ports:
+      - "8302:8302"
+
+  partner-tr:
+    <<: *partner
+    container_name: shq-partner-tr
+    command: ["partner", "anatolia-express", "--host", "0.0.0.0"]
+    ports:
+      - "8303:8303"
+
+  partner-ae:
+    <<: *partner
+    container_name: shq-partner-ae
+    command: ["partner", "gulf-reefer", "--host", "0.0.0.0"]
+    ports:
+      - "8301:8301"
+
 volumes:
   ollama-models:
   redis-data:
   chroma-data:
   phoenix-data:
+  partner-keys:

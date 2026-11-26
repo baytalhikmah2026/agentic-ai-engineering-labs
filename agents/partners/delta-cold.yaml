@@ -1,0 +1,19 @@
+# Delta Cold Freight: refrigerated road freight from the port of Rotterdam.
+# Its agent answers Caravan's PROBEs with signed BIDs.
+partner_id: delta-cold
+name: Delta Cold Freight Desk
+organization: Delta Cold Freight
+country: NL
+website: https://delta-cold.example
+public_url: http://localhost:8302
+temperature_controlled: true
+lanes:
+  - {origin: Rotterdam NL, destination: Istanbul TR, distance_km: 3050, hours: 70}
+rate_eur_per_tonne_km: 0.14   # what moving one tonne one kilometre costs us
+handling_eur: 150             # loading, paperwork and cleaning per shipment
+capacity_kg: 4000             # free reefer space this week
+margin: 0.12                  # our normal profit on top of cost
+min_margin: 0.04              # we never go below this
+bid_ttl_minutes: 15           # how long an offer stays valid
+on_time_pct: 93
+penalty_eur_per_hour: 15      # what we pay for every hour late
