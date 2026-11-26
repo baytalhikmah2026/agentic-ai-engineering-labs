@@ -27,6 +27,7 @@ class Discovered(BaseModel):
     country: str = ""
     endpoint: str = ""
     skills: list[str] = []
+    tags: list[str] = []
     extensions: list[str] = []
     verified: bool = False
     problem: str = ""
@@ -75,6 +76,7 @@ def summarize(base_url: str, card: AgentCard, problem: str) -> Discovered:
         country=country,
         endpoint=card.supported_interfaces[0].url if card.supported_interfaces else "",
         skills=[skill.id for skill in card.skills],
+        tags=list(dict.fromkeys(tag for skill in card.skills for tag in skill.tags)),
         extensions=[extension.uri for extension in card.capabilities.extensions],
         verified=not problem,
         problem=problem,

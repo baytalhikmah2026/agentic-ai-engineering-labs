@@ -38,7 +38,12 @@ def partner_card(profile: PartnerProfile) -> AgentCard:
         id="freight-quote",
         name="Freight quote",
         description=f"Signed price offers (BIDs) for these lanes: {lanes}.",
-        tags=["logistics", "quote", "cold-chain" if profile.temperature_controlled else "dry"],
+        tags=[
+            "logistics",
+            "quote",
+            "cold-chain" if profile.temperature_controlled else "dry",
+            *(lane.tag for lane in profile.lanes),
+        ],
         examples=["A PROBE data part under the negotiation extension"],
         input_modes=["application/json"],
         output_modes=["application/json"],
