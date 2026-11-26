@@ -10,8 +10,12 @@ import httpx
 import jwt
 import typer
 import uvicorn
+from a2a.types import TaskState
+from a2a.utils.errors import A2AError
 from fastapi import FastAPI
+from google.protobuf.json_format import MessageToDict
 from rich.console import Console
+from rich.markdown import Markdown
 from rich.table import Table
 
 from sovereign_hq.core.seed import SeedData
@@ -30,9 +34,15 @@ from sovereign_hq.federation.registry import (
     register_agent,
     registry_app,
 )
-from sovereign_hq.federation.requester import PartnerProblem, accept_offer, request_bid
+from sovereign_hq.federation.requester import (
+    PartnerProblem,
+    accept_offer,
+    report_damage,
+    request_bid,
+)
 from sovereign_hq.federation.server import TrackingDesk, build_app
 from sovereign_hq.federation.trip import plan_trip
+from sovereign_hq.federation.ux import UserPrefs
 
 fed_app = typer.Typer(help="Federation: talk to partner companies' agents over A2A.")
 console = Console()
@@ -327,3 +337,43 @@ def fed_trip(
         ledger.move(bid.bid_id, "accepted")
         path = save_contract(settings.signed_contracts_dir, contract)
         console.print(f"[green]Booked[/] {leg.origin} -> {leg.destination}, {bid.provider}: {path}")
+
+
+@fed_app.command("claim")
+def fed_claim(
+    contract_file: Annotated[Path, typer.Argument(help="A saved contract with the carrier")],
+    text: Annotated[str, typer.Option(help="What happened")] = (
+        "One pallet arrived with a crushed corner and torn shrink wrap."
+    ),
+    photo: Annotated[Path | None, typer.Option(help="A PNG photo of the damage")] = None,
+    voice: Annotated[Path | None, typer.Option(help="A WAV voice note")] = None,
+    accessible: Annotated[bool, typer.Option(help="Screen reader: plain text only")] = False,
+    machine: Annotated[bool, typer.Option(help="Answers for a program: JSON")] = False,
+    dnd: Annotated[bool, typer.Option(help="Do Not Disturb: answer no requests")] = False,
+) -> None:
+    """Report damage to the carrier of a contract, in the formats you choose."""
+    contract = load_contract(contract_file)
+    prefs = UserPrefs(accessible=accessible, machine=machine, do_not_disturb=dnd)
+    photo_bytes = photo.read_bytes() if photo else None
+    voice_bytes = voice.read_bytes() if voice else None
+    try:
+        outcome = asyncio.run(report_damage(contract, text, prefs, photo_bytes, voice_bytes))
+    except (A2AError, PartnerProblem, httpx.HTTPError) as error:
+        console.print(f"[red]Claim not sent: {error}[/]")
+        raise typer.Exit(code=1) from error
+    task = outcome.task
+    console.print(f"Task {task.id[:8]}: {TaskState.Name(task.status.state)}")
+    if outcome.shift:
+        wanted = ", ".join(outcome.shift.to)
+        console.print(f"The carrier asked to switch to {wanted}: {outcome.shift.reason}")
+    if outcome.note:
+        console.print(f"[yellow]{outcome.note}[/]")
+        return
+    for artifact in task.artifacts:
+        for part in artifact.parts:
+            if part.HasField("data"):
+                console.print_json(json.dumps(MessageToDict(part.data)))
+            elif part.media_type == "text/markdown":
+                console.print(Markdown(part.text))
+            else:
+                console.print(part.text)

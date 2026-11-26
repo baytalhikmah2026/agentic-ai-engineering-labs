@@ -25,7 +25,10 @@ SHIPMENT_ID = re.compile(r"SHP-\d{4}")
 def build_app(card: AgentCard, executor: AgentExecutor, public: Ed25519PublicKey) -> FastAPI:
     """Serve one agent: its card, its JWK Set and its A2A JSON-RPC endpoint."""
     handler = DefaultRequestHandler(
-        agent_executor=executor, task_store=InMemoryTaskStore(), agent_card=card
+        agent_executor=executor,
+        task_store=InMemoryTaskStore(),
+        agent_card=card,
+        validate_input_modes=True,  # refuse formats the card doesn't list
     )
     app = FastAPI(title=card.name)
     add_a2a_routes_to_fastapi(

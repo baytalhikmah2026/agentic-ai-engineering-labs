@@ -4,10 +4,25 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from a2a.helpers import get_data_parts, new_data_message, new_text_message
+from a2a.helpers import (
+    get_data_parts,
+    new_data_message,
+    new_data_part,
+    new_task,
+    new_text_message,
+    new_text_part,
+)
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
-from a2a.types import AgentCard, AgentExtension, AgentSkill, UnsupportedOperationError
+from a2a.server.tasks import TaskUpdater
+from a2a.types import (
+    AgentCard,
+    AgentExtension,
+    AgentSkill,
+    Message,
+    TaskState,
+    UnsupportedOperationError,
+)
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
@@ -29,6 +44,9 @@ from sovereign_hq.federation.negotiation import (
     quote,
     sign_bid,
 )
+from sovereign_hq.federation.ux import CLAIMS_EXT, ModalShift, png_size, render, wav_seconds
+
+CMR_SDR_PER_KG = 8.33  # the CMR convention's limit on a road carrier's liability
 
 
 def partner_card(profile: PartnerProfile) -> AgentCard:
@@ -48,18 +66,32 @@ def partner_card(profile: PartnerProfile) -> AgentCard:
         input_modes=["application/json"],
         output_modes=["application/json"],
     )
+    claims = AgentSkill(
+        id="report-damage",
+        name="Report damage",
+        description="Open a damage claim for a shipment we carry: text, a photo, a voice note.",
+        tags=["logistics", "claims"],
+        examples=["The pallet arrived with a broken corner; contract ctr-..."],
+        input_modes=["text/plain", "application/json", "image/png", "audio/wav"],
+        output_modes=["text/plain", "text/markdown", "application/json"],
+    )
     negotiation = AgentExtension(
         uri=NEGOTIATION_EXT,
         description="PROBE/BID freight negotiation: send a PROBE, get a signed BID",
         required=True,
+    )
+    claims_ext = AgentExtension(
+        uri=CLAIMS_EXT,
+        description="Damage claims as tasks; the agent may ask for a photo (modal shift)",
+        required=False,
     )
     identity = identity_extension(profile.organization, profile.website, profile.country)
     return build_card(
         profile.name,
         f"{profile.organization}'s freight desk agent.",
         profile.public_url,
-        [skill],
-        [negotiation, identity],
+        [skill, claims],
+        [negotiation, claims_ext, identity],
         organization=profile.organization,
         website=profile.website,
     )
@@ -78,6 +110,7 @@ class CarrierDesk(AgentExecutor):
         self.key = key
         self.book = DealBook(profile.capacity_kg)
         self.issued: dict[str, Bid] = {}
+        self.claims: dict[str, dict[str, Any]] = {}
         self.say = say
 
     def handle(self, data: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
@@ -144,8 +177,63 @@ class CarrierDesk(AgentExecutor):
         self.say(f"COMMIT {contract.terms.contract_id}: countersigned {expected[:16]}...")
         return {"kind": "countersigned", "contract": signed.model_dump(mode="json")}
 
+    @staticmethod
+    def collect(report: dict[str, Any], message: Message) -> None:
+        """Add whatever this message brings to the claim: text, IDs, a photo, a voice note."""
+        for part in message.parts:
+            if part.HasField("text"):
+                report["damage"] = f"{report['damage']} {part.text}".strip()
+            elif part.HasField("data"):
+                data = get_data_parts([part])[0]
+                report["contract_id"] = str(data.get("contract_id", report["contract_id"]))
+                report["weight_kg"] = int(data.get("weight_kg", report["weight_kg"]))
+            elif part.HasField("raw") and part.media_type == "image/png":
+                width, height = png_size(part.raw)
+                report["photo"] = f"{width}x{height} PNG, {len(part.raw):,} bytes"
+            elif part.HasField("raw") and part.media_type == "audio/wav":
+                report["voice_note"] = f"{wav_seconds(part.raw)} s"
+
+    async def on_claim(self, context: RequestContext, event_queue: EventQueue) -> None:
+        """A damage claim is a task: it waits for a photo, then answers in an accepted format."""
+        message, task_id, context_id = context.message, context.task_id, context.context_id
+        if message is None or task_id is None or context_id is None:
+            return
+        if context.current_task is None:
+            submitted = TaskState.TASK_STATE_SUBMITTED
+            await event_queue.enqueue_event(new_task(task_id, context_id, submitted, [], [message]))
+        updater = TaskUpdater(event_queue, task_id, context_id)
+        empty = {"contract_id": "", "weight_kg": 0, "damage": "", "photo": "", "voice_note": "none"}
+        report = self.claims.setdefault(task_id, empty)
+        self.collect(report, message)
+        if not report["photo"]:
+            shift = ModalShift(to=["image/png"], reason="a photo of the damage, to open the claim")
+            ask = updater.new_agent_message(
+                [new_data_part(shift.model_dump()), new_text_part(f"Please send {shift.reason}.")]
+            )
+            self.say(f"CLAIM {task_id[:8]}: asking for a photo (modal shift)")
+            await updater.requires_input(ask)
+            return
+        claim = {
+            "claim_id": f"CLM-{task_id[:8]}",
+            "contract_id": report["contract_id"],
+            "damage": report["damage"],
+            "photo": report["photo"],
+            "voice_note": report["voice_note"],
+            "liability_limit_sdr": round(CMR_SDR_PER_KG * report["weight_kg"], 2),
+            "status": "open",
+            "next_step": "a surveyor inspects the goods within 48 hours",
+        }
+        config = context.configuration
+        part = render(claim, list(config.accepted_output_modes) if config else [])
+        self.say(f"CLAIM {task_id[:8]}: opened, answered as {part.media_type}")
+        await updater.add_artifact([part], name="claim")
+        await updater.complete()
+
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         message = context.message
+        if message is not None and CLAIMS_EXT in message.extensions:
+            await self.on_claim(context, event_queue)
+            return
         if message is None or NEGOTIATION_EXT not in message.extensions:
             reply = new_text_message(
                 f"I negotiate freight with the PROBE/BID extension: {NEGOTIATION_EXT}",
