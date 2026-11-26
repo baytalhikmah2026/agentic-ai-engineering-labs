@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
 from sovereign_hq.federation.discovery import discover
+from sovereign_hq.federation.reputation import Review, ReviewLedger, reputation
 
 
 class Listing(BaseModel):
@@ -28,6 +29,8 @@ class Listing(BaseModel):
     tags: list[str]
     listed_at: datetime
     registry: str
+    reputation: float = 0.5
+    reviews: int = 0
 
 
 class AddRequest(BaseModel):
@@ -54,6 +57,7 @@ class RegistryStore:
         self.path = path
         raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         self.listings = {url: Listing.model_validate(item) for url, item in raw.items()}
+        self.reviews = ReviewLedger(path.with_name(f"{path.stem}-reviews.json"))
 
     def add(self, listing: Listing) -> None:
         self.listings[listing.url] = listing
@@ -61,8 +65,16 @@ class RegistryStore:
         data = {url: item.model_dump(mode="json") for url, item in self.listings.items()}
         self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-    def search(self, skill: str, lane: str, country: str) -> list[Listing]:
-        return [item for item in self.listings.values() if matches(item, skill, lane, country)]
+    def search(self, skill: str, lane: str, country: str, min_score: float = 0.0) -> list[Listing]:
+        """Matching listings with their reputation, the most trusted first."""
+        found = []
+        for item in self.listings.values():
+            if matches(item, skill, lane, country):
+                rep = reputation(self.reviews.reviews, item.url)
+                scored = item.model_copy(update={"reputation": rep.score, "reviews": rep.reviews})
+                if scored.reputation >= min_score:
+                    found.append(scored)
+        return sorted(found, key=lambda item: -item.reputation)
 
 
 def registry_app(
@@ -99,6 +111,14 @@ def registry_app(
         store.add(listing)
         return listing
 
+    @app.post("/reviews")
+    def add_review(review: Review) -> dict:
+        problems = store.reviews.add(review)
+        if problems:
+            raise HTTPException(status_code=422, detail="; ".join(problems))
+        rep = reputation(store.reviews.reviews, review.subject_url)
+        return {"accepted": review.review_id, "reputation": rep.score, "reviews": rep.reviews}
+
     @app.get("/listings")
     async def search(
         skill: str = "",
@@ -106,8 +126,9 @@ def registry_app(
         country: str = "",
         hops: Annotated[int, Query(ge=0, le=3)] = 1,
         seen: str = "",
+        min_score: Annotated[float, Query(ge=0, le=1)] = 0.0,
     ) -> list[Listing]:
-        found = {item.url: item for item in store.search(skill, lane, country)}
+        found = {item.url: item for item in store.search(skill, lane, country, min_score)}
         visited = {url for url in seen.split(",") if url} | {me}
         ask = [peer.rstrip("/") for peer in peers if peer.rstrip("/") not in visited]
         if hops > 0 and ask:
@@ -117,6 +138,7 @@ def registry_app(
                 "country": country,
                 "hops": hops - 1,
                 "seen": ",".join(sorted(visited | set(ask))),
+                "min_score": min_score,
             }
             async with new_client() as http:
                 for peer in ask:
@@ -127,7 +149,7 @@ def registry_app(
                         continue  # a peer that is down doesn't stop the search
                     for item in response.json():
                         found.setdefault(item["url"], Listing.model_validate(item))
-        return list(found.values())
+        return sorted(found.values(), key=lambda item: -item.reputation)
 
     return app
 
@@ -141,9 +163,29 @@ def register_agent(registry_url: str, agent_url: str) -> Listing:
 
 
 def find_agents(
-    registry_url: str, skill: str = "", lane: str = "", country: str = "", hops: int = 1
+    registry_url: str,
+    skill: str = "",
+    lane: str = "",
+    country: str = "",
+    hops: int = 1,
+    min_score: float = 0.0,
 ) -> list[Listing]:
-    params = {"skill": skill, "lane": lane, "country": country, "hops": hops}
+    params = {
+        "skill": skill,
+        "lane": lane,
+        "country": country,
+        "hops": hops,
+        "min_score": min_score,
+    }
     response = httpx.get(f"{registry_url.rstrip('/')}/listings", params=params, timeout=30)
     response.raise_for_status()
     return [Listing.model_validate(item) for item in response.json()]
+
+
+def publish_review(registry_url: str, review: Review) -> dict:
+    url = f"{registry_url.rstrip('/')}/reviews"
+    response = httpx.post(url, json=review.model_dump(mode="json"))
+    if response.status_code == 422:
+        raise RegistryError(response.json()["detail"])
+    response.raise_for_status()
+    return response.json()

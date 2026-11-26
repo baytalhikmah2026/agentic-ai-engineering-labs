@@ -4,7 +4,7 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import httpx
 import jwt
@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.table import Table
 
+from sovereign_hq.core.ids import new_id
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.federation.card import card_json, hq_card, sign_card
@@ -31,9 +32,11 @@ from sovereign_hq.federation.registry import (
     RegistryError,
     RegistryStore,
     find_agents,
+    publish_review,
     register_agent,
     registry_app,
 )
+from sovereign_hq.federation.reputation import Outcome, Review, ReviewLedger, sign_review
 from sovereign_hq.federation.requester import (
     PartnerProblem,
     accept_offer,
@@ -253,14 +256,16 @@ def fed_find(
     lane: Annotated[str, typer.Option(help="e.g. 'Antwerp BE->Riyadh SA'")] = "",
     country: Annotated[str, typer.Option(help="Two-letter country code")] = "",
     hops: Annotated[int, typer.Option(help="How far to ask peer registries (0-3)")] = 1,
+    min_score: Annotated[float, typer.Option(help="Lowest trust score to show (0-1)")] = 0.0,
 ) -> None:
-    """Search the federation of registries for agents."""
+    """Search the federation of registries for agents, the most trusted first."""
     table = Table(title="Agents in the federation")
-    for column in ("Agent", "Country", "Listed in", "URL", "Lanes"):
+    for column in ("Agent", "Country", "Listed in", "URL", "Lanes", "Trust (reviews)"):
         table.add_column(column)
-    for item in find_agents(registry, skill, lane, country, hops):
+    for item in find_agents(registry, skill, lane, country, hops, min_score):
         lanes = [tag.removeprefix("lane:") for tag in item.tags if tag.startswith("lane:")]
-        table.add_row(item.name, item.country, item.registry, item.url, "\n".join(lanes))
+        trust = f"{item.reputation:.2f} ({item.reviews})"
+        table.add_row(item.name, item.country, item.registry, item.url, "\n".join(lanes), trust)
     console.print(table)
 
 
@@ -271,6 +276,7 @@ def fed_trip(
     via: Annotated[list[str] | None, typer.Option(help="Hub between legs (repeatable)")] = None,
     deadline_days: Annotated[float, typer.Option(help="Days until delivery")] = 14,
     book: Annotated[bool, typer.Option(help="Sign contracts for every leg")] = False,
+    min_score: Annotated[float, typer.Option(help="Lowest trust score to use (0-1)")] = 0.4,
 ) -> None:
     """Plan a multi-country trip leg by leg through the registries, and book it with --book."""
     settings = get_settings()
@@ -280,7 +286,7 @@ def fed_trip(
     now = datetime.now(UTC)
 
     async def find(skill: str, lane: str) -> list[str]:
-        listings = await asyncio.to_thread(find_agents, registry, skill, lane, "", 1)
+        listings = await asyncio.to_thread(find_agents, registry, skill, lane, "", 1, min_score)
         return [listing.url for listing in listings]
 
     plan = asyncio.run(
@@ -377,3 +383,47 @@ def fed_claim(
                 console.print(Markdown(part.text))
             else:
                 console.print(part.text)
+
+
+@fed_app.command("review")
+def fed_review(
+    contract_file: Annotated[Path, typer.Argument(help="The contract the review is about")],
+    outcome: Annotated[str, typer.Option(help="delivered, late, damaged or no_show")],
+    registry: Annotated[list[str], typer.Option(help="Registry to tell (repeatable)")],
+    hours_late: Annotated[int, typer.Option(help="How late, if late")] = 0,
+    note: Annotated[str, typer.Option(help="A short comment")] = "",
+) -> None:
+    """Sign a review of a contract's carrier, chain it, and publish it to the registries."""
+    settings = get_settings()
+    contract = load_contract(contract_file)
+    ledger = ReviewLedger(settings.federation_dir / "reviews.json")
+    broken = ledger.broken_links()
+    if broken:
+        console.print(f"[red]Your review history was changed at {', '.join(broken)}.[/]")
+        raise typer.Exit(code=1)
+    draft = Review(
+        review_id=new_id("rev"),
+        contract=contract,
+        reviewer=contract.terms.requester,
+        subject_url=contract.terms.provider_url,
+        outcome=cast(Outcome, outcome),
+        hours_late=hours_late,
+        note=note,
+        issued_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        prev=ledger.head(contract.terms.requester),
+    )
+    review = sign_review(draft, agent_key(settings.federation_dir, "hq"))
+    problems = ledger.add(review)
+    if problems:
+        console.print(f"[red]Review not kept: {'; '.join(problems)}[/]")
+        raise typer.Exit(code=1)
+    provider = contract.terms.provider
+    console.print(f"Review {review.review_id} of {provider}: {outcome}, signed and chained")
+    for url in registry:
+        try:
+            answer = publish_review(url, review)
+        except (RegistryError, httpx.HTTPError) as error:
+            console.print(f"[red]{url}: {error}[/]")
+            continue
+        trust = f"{answer['reputation']:.2f} ({answer['reviews']} reviews)"
+        console.print(f"{url}: accepted, trust now {trust}")
