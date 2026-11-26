@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import ssl
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, cast
@@ -22,13 +23,16 @@ from sovereign_hq.core.ids import new_id
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.federation import coldchain
-from sovereign_hq.federation.card import card_json, hq_card, sign_card
+from sovereign_hq.federation.card import A2A_PATH, JWKS_PATH, card_json, hq_card, sign_card
 from sovereign_hq.federation.carrier import CarrierDesk, partner_card
+from sovereign_hq.federation.connect import credentials_file, pki_dir, tls_context
 from sovereign_hq.federation.contract import load_contract, save_contract, verify_contract
 from sovereign_hq.federation.deals import DealLedger
 from sovereign_hq.federation.discovery import ask_agent, crawl
-from sovereign_hq.federation.keys import agent_key
-from sovereign_hq.federation.negotiation import Decline, load_partner, probe_for
+from sovereign_hq.federation.keys import agent_key, key_from_jwks
+from sovereign_hq.federation.negotiation import REQUESTER, Decline, load_partner, probe_for
+from sovereign_hq.federation.oauth import BearerAuth, ClientRegistry, idp_app
+from sovereign_hq.federation.pki import days_left, init_pki, load_cert, needs_rotation, rotate
 from sovereign_hq.federation.poe import WORKLOAD, PlatformPins, check_proof
 from sovereign_hq.federation.registry import (
     RegistryError,
@@ -53,6 +57,8 @@ from sovereign_hq.trust.attestation import TrustPolicy, Verifier
 from sovereign_hq.trust.hardware import measure
 
 fed_app = typer.Typer(help="Federation: talk to partner companies' agents over A2A.")
+pki_app = typer.Typer(help="The federation's certificates for mutual TLS.")
+fed_app.add_typer(pki_app, name="pki")
 console = Console()
 
 
@@ -111,17 +117,37 @@ def fed_partner(
     partner_id: Annotated[str, typer.Argument(help="A file name in agents/partners, no .yaml")],
     port: Annotated[int | None, typer.Option(help="Port to listen on")] = None,
     host: Annotated[str, typer.Option(help="Address to listen on")] = "127.0.0.1",
+    secure: Annotated[bool, typer.Option(help="Require mutual TLS and OAuth tokens")] = False,
+    public_url: Annotated[str | None, typer.Option(help="Address to put on the card")] = None,
 ) -> None:
     """Run a partner carrier's agent: signed card and a freight desk for PROBEs."""
     settings = get_settings()
     profile = load_partner(settings.partners_dir, partner_id)
+    if public_url:
+        profile = profile.model_copy(update={"public_url": public_url.rstrip("/")})
     key = agent_key(settings.federation_dir, profile.partner_id)
     card = sign_card(partner_card(profile), key, profile.public_url)
     trust_dir = settings.federation_dir / "trust" / profile.partner_id
     desk = CarrierDesk(profile, key, say=console.print, trust_dir=trust_dir)
     listen_port = port or int(profile.public_url.rsplit(":", 1)[1])
     console.print(f"{profile.name} ({profile.country}) at {profile.public_url}")
-    uvicorn.run(build_app(card, desk, key.public_key()), host=host, port=listen_port)
+    if not secure:
+        uvicorn.run(build_app(card, desk, key.public_key()), host=host, port=listen_port)
+        return
+    issuer = settings.a2a_idp_url.rstrip("/")
+    published = httpx.get(issuer + JWKS_PATH, verify=tls_context(client_cert=False)).json()
+    idp_key = key_from_jwks(published, published["keys"][0]["kid"])
+    auth = BearerAuth(idp_key, issuer, protected={A2A_PATH})
+    pki = pki_dir()
+    uvicorn.run(
+        build_app(card, desk, key.public_key(), auth),
+        host=host,
+        port=listen_port,
+        ssl_keyfile=str(pki / "server.key"),
+        ssl_certfile=str(pki / "server.crt"),
+        ssl_ca_certs=str(pki / "ca.crt"),
+        ssl_cert_reqs=ssl.CERT_REQUIRED,  # no client certificate, no connection
+    )
 
 
 @fed_app.command("probe")
@@ -474,3 +500,82 @@ def fed_prove(
         return
     console.print("[green]Proof verified:[/] our published check ran on the pinned chip.")
     console.print(f"Payment for {contract.terms.contract_id} released.")
+
+
+@pki_app.command("init")
+def pki_init() -> None:
+    """Create the federation CA, a localhost server certificate and HQ's client certificate."""
+    folder = pki_dir()
+    init_pki(folder, REQUESTER, datetime.now(UTC))
+    console.print(f"[green]Created[/] ca, server and client certificates in {folder}")
+
+
+@pki_app.command("status")
+def pki_status() -> None:
+    """When each certificate expires, and whether it's due for renewal."""
+    now = datetime.now(UTC)
+    table = Table(title="Federation certificates")
+    for column in ("Certificate", "Subject", "Expires (UTC)", "Days left", "Renew?"):
+        table.add_column(column)
+    for stem in ("ca", "server", "client"):
+        cert = load_cert(pki_dir() / f"{stem}.crt")
+        renew = "yes" if stem != "ca" and needs_rotation(cert, now) else "no"
+        table.add_row(
+            stem,
+            cert.subject.rfc4514_string(),
+            f"{cert.not_valid_after_utc:%Y-%m-%d %H:%M}",
+            f"{days_left(cert, now):.1f}",
+            renew,
+        )
+    console.print(table)
+
+
+@pki_app.command("rotate")
+def pki_rotate(
+    days_ahead: Annotated[float, typer.Option(help="Pretend it is this many days later")] = 0,
+) -> None:
+    """Renew the server and client certificates that expire within a week."""
+    later = datetime.now(UTC) + timedelta(days=days_ahead)
+    renewed = rotate(pki_dir(), REQUESTER, later)
+    if renewed:
+        console.print(f"[green]Renewed:[/] {', '.join(renewed)}. Restart the agents that use them.")
+    else:
+        console.print("Nothing to renew: every certificate has more than a week left.")
+
+
+@fed_app.command("oauth-register")
+def fed_oauth_register(
+    client_id: Annotated[str, typer.Argument(help="The agent's client ID")],
+    scope: Annotated[list[str], typer.Option(help="A scope the agent may ask for (repeatable)")],
+) -> None:
+    """Register an agent with the identity provider; HQ's own secret is kept for HQ."""
+    settings = get_settings()
+    registry = ClientRegistry(settings.federation_dir / "oauth" / "clients.json")
+    try:
+        secret = registry.register(client_id, scope)
+    except ValueError as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from error
+    if client_id != REQUESTER:
+        console.print(f"Client {client_id} registered. Its secret (shown once): {secret}")
+        return
+    creds = {"client_id": client_id, "client_secret": secret, "scopes": scope}
+    credentials_file().write_text(json.dumps(creds, indent=2), encoding="utf-8")
+    console.print(f"Client {client_id} registered with {', '.join(scope)}; HQ keeps its secret.")
+
+
+@fed_app.command("idp")
+def fed_idp(port: Annotated[int, typer.Option(help="Identity provider port")] = 8320) -> None:
+    """Run the federation's identity provider (OAuth 2.0 token endpoint) over TLS."""
+    settings = get_settings()
+    registry = ClientRegistry(settings.federation_dir / "oauth" / "clients.json")
+    key = agent_key(settings.federation_dir, "idp")
+    console.print(f"Federation identity provider at {settings.a2a_idp_url}")
+    pki = pki_dir()
+    uvicorn.run(
+        idp_app(registry, key, settings.a2a_idp_url.rstrip("/")),
+        host=settings.a2a_host,
+        port=port,
+        ssl_keyfile=str(pki / "server.key"),
+        ssl_certfile=str(pki / "server.crt"),
+    )

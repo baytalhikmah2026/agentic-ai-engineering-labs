@@ -15,15 +15,23 @@ from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import AgentCard, UnsupportedOperationError
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import FastAPI
+from starlette.authentication import AuthenticationBackend
+from starlette.middleware.authentication import AuthenticationMiddleware
 
 from sovereign_hq.federation.card import A2A_PATH, JWKS_PATH
 from sovereign_hq.federation.keys import jwks
+from sovereign_hq.federation.oauth import unauthorized
 
 SHIPMENT_ID = re.compile(r"SHP-\d{4}")
 
 
-def build_app(card: AgentCard, executor: AgentExecutor, public: Ed25519PublicKey) -> FastAPI:
-    """Serve one agent: its card, its JWK Set and its A2A JSON-RPC endpoint."""
+def build_app(
+    card: AgentCard,
+    executor: AgentExecutor,
+    public: Ed25519PublicKey,
+    auth: AuthenticationBackend | None = None,
+) -> FastAPI:
+    """Serve one agent: its card, its JWK Set and its A2A JSON-RPC endpoint (tokens optional)."""
     handler = DefaultRequestHandler(
         agent_executor=executor,
         task_store=InMemoryTaskStore(),
@@ -38,6 +46,8 @@ def build_app(card: AgentCard, executor: AgentExecutor, public: Ed25519PublicKey
     )
     published = jwks(public)
     app.add_api_route(JWKS_PATH, lambda: published, methods=["GET"])
+    if auth is not None:
+        app.add_middleware(AuthenticationMiddleware, backend=auth, on_error=unauthorized)
     return app
 
 
