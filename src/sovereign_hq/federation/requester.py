@@ -13,6 +13,7 @@ from sovereign_hq.federation.contract import Contract, open_contract, verify_con
 from sovereign_hq.federation.discovery import discover, fetch_jwks, send_data
 from sovereign_hq.federation.keys import key_from_jwks
 from sovereign_hq.federation.negotiation import NEGOTIATION_EXT, Bid, Decline, Probe, verify_bid
+from sovereign_hq.federation.poe import AttestedResult
 from sovereign_hq.federation.ux import CLAIMS_EXT, ModalShift, UserPrefs, shift_answer
 
 
@@ -106,3 +107,12 @@ async def report_damage(
         )
         follow.extensions.append(CLAIMS_EXT)
         return ClaimOutcome(await send_task(client, follow, config), shift)
+
+
+async def request_proof(contract: Contract, nonce: str) -> AttestedResult:
+    """Ask the contract's carrier to run the cold-chain check in its enclave, with proof."""
+    job = {"kind": "execute", "contract_fingerprint": contract.fingerprint, "nonce": nonce}
+    answer = await send_data(contract.terms.provider_url, job, NEGOTIATION_EXT)
+    if answer.get("kind") != "attested":
+        raise PartnerProblem(f"{contract.terms.provider}: {answer.get('reason', 'no proof')}")
+    return AttestedResult.model_validate(answer)

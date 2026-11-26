@@ -7,10 +7,11 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project --no-cache
 
-# Only what a partner needs: settings, the federation package and the partner profiles
+# Only what a partner needs: settings, federation, the enclave simulator and the partner profiles
 COPY src/sovereign_hq/__init__.py src/sovereign_hq/__init__.py
 COPY src/sovereign_hq/core/ src/sovereign_hq/core/
 COPY src/sovereign_hq/federation/ src/sovereign_hq/federation/
+COPY src/sovereign_hq/trust/ src/sovereign_hq/trust/
 COPY agents/partners/ agents/partners/
 ENV PATH=/app/.venv/bin:$PATH PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1
 
