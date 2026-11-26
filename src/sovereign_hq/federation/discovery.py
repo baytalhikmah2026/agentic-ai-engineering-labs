@@ -7,14 +7,14 @@ from urllib.parse import urlparse
 
 import httpx
 from a2a.client import A2ACardResolver, ClientConfig, ClientFactory
-from a2a.helpers import get_message_text, new_text_message
+from a2a.helpers import get_data_parts, get_message_text, new_data_message, new_text_message
 from a2a.types import AgentCard, Role, SendMessageRequest
 from a2a.utils.signing import SignatureVerificationError, create_signature_verifier
 from google.protobuf.json_format import MessageToDict
 from jwt.utils import base64url_decode
 from pydantic import BaseModel
 
-from sovereign_hq.federation.card import IDENTITY_EXT
+from sovereign_hq.federation.card import IDENTITY_EXT, JWKS_PATH
 from sovereign_hq.federation.keys import key_from_jwks
 
 
@@ -106,3 +106,27 @@ async def ask_agent(base_url: str, text: str) -> str:
             if response.HasField("message"):
                 return get_message_text(response.message)
         return ""
+
+
+async def send_data(base_url: str, data: dict[str, Any], extension: str) -> dict[str, Any]:
+    """Send one data part under an extension over A2A; return the data part that comes back."""
+    async with httpx.AsyncClient(timeout=60) as http:
+        factory = ClientFactory(ClientConfig(streaming=False, httpx_client=http))
+        client = await factory.create_from_url(base_url)
+        message = new_data_message(data, role=Role.ROLE_USER)
+        message.extensions.append(extension)
+        async for response in client.send_message(SendMessageRequest(message=message)):
+            if response.HasField("message"):
+                parts = get_data_parts(response.message.parts)
+                if parts:
+                    return parts[0]
+                return {"kind": "error", "reason": get_message_text(response.message)}
+        return {"kind": "error", "reason": "no answer"}
+
+
+async def fetch_jwks(base_url: str) -> dict[str, Any]:
+    """The agent's published keys, from the same site as its card."""
+    async with httpx.AsyncClient(timeout=10) as http:
+        response = await http.get(base_url.rstrip("/") + JWKS_PATH)
+        response.raise_for_status()
+        return response.json()

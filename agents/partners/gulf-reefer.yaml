@@ -1,0 +1,20 @@
+# Gulf Reefer Lines: a temperature-controlled carrier in the United Arab Emirates.
+# Its agent answers Caravan's PROBEs with signed BIDs.
+partner_id: gulf-reefer
+name: Gulf Reefer Lines Freight Desk
+organization: Gulf Reefer Lines
+country: AE
+website: https://gulf-reefer.example
+public_url: http://localhost:8301
+temperature_controlled: true
+lanes:
+  - {origin: Antwerp BE, destination: Riyadh SA, distance_km: 9400, hours: 300}
+  - {origin: Istanbul TR, destination: Dubai AE, distance_km: 4300, hours: 110}
+rate_eur_per_tonne_km: 0.12   # what moving one tonne one kilometre costs us
+handling_eur: 180             # loading, paperwork and cleaning per shipment
+capacity_kg: 700              # free reefer space this week
+margin: 0.15                  # our normal profit on top of cost
+min_margin: 0.05              # we never go below this
+bid_ttl_minutes: 15           # how long an offer stays valid
+on_time_pct: 86
+penalty_eur_per_hour: 12      # what we pay for every hour late
