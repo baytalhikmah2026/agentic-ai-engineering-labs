@@ -67,6 +67,11 @@ class Lane(BaseModel):
     distance_km: float = Field(gt=0)
     hours: float = Field(gt=0)
 
+    @property
+    def tag(self) -> str:
+        """How the lane appears in skill tags, for registries to search."""
+        return f"lane:{self.origin}->{self.destination}"
+
 
 class PartnerProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")

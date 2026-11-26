@@ -23,6 +23,13 @@ from sovereign_hq.federation.deals import DealLedger
 from sovereign_hq.federation.discovery import ask_agent, crawl
 from sovereign_hq.federation.keys import agent_key
 from sovereign_hq.federation.negotiation import Decline, load_partner, probe_for
+from sovereign_hq.federation.registry import (
+    RegistryError,
+    RegistryStore,
+    find_agents,
+    register_agent,
+    registry_app,
+)
 from sovereign_hq.federation.requester import PartnerProblem, accept_offer, request_bid
 from sovereign_hq.federation.server import TrackingDesk, build_app
 
@@ -197,3 +204,50 @@ def fed_contract(path: Annotated[Path, typer.Argument(help="A saved contract fil
         raise typer.Exit(code=1)
     digest = contract.fingerprint[:16]
     console.print(f"[green]Valid:[/] fingerprint {digest}... and both signatures hold.")
+
+
+@fed_app.command("registries")
+def fed_registries(
+    port: Annotated[int, typer.Option(help="Port for both registries")] = 8310,
+) -> None:
+    """Run two peered regional registries, eu and gcc, at /eu and /gcc on one port."""
+    settings = get_settings()
+    base = f"http://localhost:{port}"
+    app = FastAPI(title="Regional agent registries")
+    for name, peer in (("eu", "gcc"), ("gcc", "eu")):
+        store = RegistryStore(settings.federation_dir / f"registry-{name}.json")
+        app.mount(f"/{name}", registry_app(name, f"{base}/{name}", store, [f"{base}/{peer}"]))
+    console.print(f"Registries: {base}/eu (peer: gcc) and {base}/gcc (peer: eu)")
+    uvicorn.run(app, host=settings.a2a_host, port=port)
+
+
+@fed_app.command("list")
+def fed_list(
+    registry: Annotated[str, typer.Argument(help="Registry URL, e.g. http://localhost:8310/gcc")],
+    agent: Annotated[str, typer.Argument(help="Base URL of the agent to list")],
+) -> None:
+    """Ask a registry to list an agent; it checks the signed card first."""
+    try:
+        listing = register_agent(registry, agent)
+    except (RegistryError, httpx.HTTPError) as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(code=1) from error
+    console.print(f"[green]Listed[/] {listing.name} ({listing.country}) in {listing.registry}.")
+
+
+@fed_app.command("find")
+def fed_find(
+    registry: Annotated[str, typer.Argument(help="The registry to ask first")],
+    skill: Annotated[str, typer.Option(help="Skill ID, e.g. freight-quote")] = "",
+    lane: Annotated[str, typer.Option(help="e.g. 'Antwerp BE->Riyadh SA'")] = "",
+    country: Annotated[str, typer.Option(help="Two-letter country code")] = "",
+    hops: Annotated[int, typer.Option(help="How far to ask peer registries (0-3)")] = 1,
+) -> None:
+    """Search the federation of registries for agents."""
+    table = Table(title="Agents in the federation")
+    for column in ("Agent", "Country", "Listed in", "URL", "Lanes"):
+        table.add_column(column)
+    for item in find_agents(registry, skill, lane, country, hops):
+        lanes = [tag.removeprefix("lane:") for tag in item.tags if tag.startswith("lane:")]
+        table.add_row(item.name, item.country, item.registry, item.url, "\n".join(lanes))
+    console.print(table)
