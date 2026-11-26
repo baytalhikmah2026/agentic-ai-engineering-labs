@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated
 
 import httpx
@@ -17,11 +18,12 @@ from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.federation.card import card_json, hq_card, sign_card
 from sovereign_hq.federation.carrier import CarrierDesk, partner_card
+from sovereign_hq.federation.contract import load_contract, save_contract, verify_contract
 from sovereign_hq.federation.deals import DealLedger
 from sovereign_hq.federation.discovery import ask_agent, crawl
 from sovereign_hq.federation.keys import agent_key
 from sovereign_hq.federation.negotiation import Decline, load_partner, probe_for
-from sovereign_hq.federation.requester import PartnerProblem, request_bid
+from sovereign_hq.federation.requester import PartnerProblem, accept_offer, request_bid
 from sovereign_hq.federation.server import TrackingDesk, build_app
 
 fed_app = typer.Typer(help="Federation: talk to partner companies' agents over A2A.")
@@ -149,3 +151,49 @@ def fed_deals() -> None:
             deal["state"],
         )
     console.print(table)
+
+
+@fed_app.command("accept")
+def fed_accept(bid_id: Annotated[str, typer.Argument(help="A bid from `fed deals`")]) -> None:
+    """Accept an open BID: sign the contract, get the partner's countersignature, keep both."""
+    settings = get_settings()
+    ledger = DealLedger(settings.deals_file)
+    ledger.refresh(datetime.now(UTC))
+    deal = ledger.deals.get(bid_id)
+    if deal is None or deal["state"] != "offered":
+        state = deal["state"] if deal else "unknown"
+        console.print(f"[red]Can't accept {bid_id}: it is {state}.[/]")
+        raise typer.Exit(code=1)
+    key = agent_key(settings.federation_dir, "hq")
+    try:
+        contract = asyncio.run(accept_offer(deal["partner_url"], ledger.bid(bid_id), key))
+    except (PartnerProblem, KeyError, httpx.HTTPError) as error:
+        console.print(f"[red]No contract: {error}[/]")
+        raise typer.Exit(code=1) from error
+    ledger.move(bid_id, "accepted")
+    path = save_contract(settings.signed_contracts_dir, contract)
+    terms = contract.terms
+    console.print(
+        f"[green]Contract {terms.contract_id}[/]: {terms.origin} -> {terms.destination}, "
+        f"{terms.price_cents / 100:.2f} {terms.currency}, deliver by {terms.deliver_by}"
+    )
+    console.print(f"Fingerprint (SHA-256): {contract.fingerprint}")
+    console.print(f"Signed by {terms.requester}, countersigned by {terms.provider}. Saved: {path}")
+
+
+@fed_app.command("contract")
+def fed_contract(path: Annotated[Path, typer.Argument(help="A saved contract file")]) -> None:
+    """Check a saved contract offline: canonical terms, fingerprint and both signatures."""
+    contract = load_contract(path)
+    table = Table(title=f"Contract {contract.terms.contract_id}")
+    table.add_column("Term")
+    table.add_column("Value")
+    for name, value in contract.terms.model_dump().items():
+        table.add_row(name, str(value))
+    console.print(table)
+    problems = verify_contract(contract)
+    if problems:
+        console.print(f"[red]Not valid: {'; '.join(problems)}[/]")
+        raise typer.Exit(code=1)
+    digest = contract.fingerprint[:16]
+    console.print(f"[green]Valid:[/] fingerprint {digest}... and both signatures hold.")

@@ -12,9 +12,17 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
 from sovereign_hq.federation.card import build_card, identity_extension
-from sovereign_hq.federation.deals import DealBook, NoCapacity
+from sovereign_hq.federation.contract import (
+    Contract,
+    countersign,
+    fingerprint,
+    signature_valid,
+    terms_from_bid,
+)
+from sovereign_hq.federation.deals import DealBook, InvalidTransition, NoCapacity
 from sovereign_hq.federation.negotiation import (
     NEGOTIATION_EXT,
+    Bid,
     Decline,
     PartnerProfile,
     Probe,
@@ -64,12 +72,15 @@ class CarrierDesk(AgentExecutor):
         self.profile = profile
         self.key = key
         self.book = DealBook(profile.capacity_kg)
+        self.issued: dict[str, Bid] = {}
         self.say = say
 
     def handle(self, data: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
         now = now or datetime.now(UTC)
         if data.get("kind") == "probe":
             return self.on_probe(data, now)
+        if data.get("kind") == "commit":
+            return self.on_commit(data, now)
         return {"kind": "error", "reason": f"unknown message kind {data.get('kind')!r}"}
 
     def on_probe(self, data: dict[str, Any], now: datetime) -> dict[str, Any]:
@@ -89,11 +100,44 @@ class CarrierDesk(AgentExecutor):
             return Decline(
                 probe_id=probe.probe_id, provider=self.profile.partner_id, reason=str(error)
             ).model_dump(mode="json")
+        self.issued[result.bid_id] = result
         self.say(
             f"PROBE {probe.probe_id}: BID {result.bid_id} at {result.price_eur:.2f} EUR, "
             f"{self.book.free_kg(now)} kg still free"
         )
         return {"kind": "bid", "token": sign_bid(result, self.key, self.profile.public_url)}
+
+    def on_commit(self, data: dict[str, Any], now: datetime) -> dict[str, Any]:
+        """Countersign only the exact terms of an open BID we issued, signed by the requester."""
+
+        def refuse(reason: str) -> dict[str, Any]:
+            self.say(f"COMMIT refused: {reason}")
+            return {"kind": "refused", "reason": reason}
+
+        try:
+            contract = Contract.model_validate(data.get("contract"))
+        except ValidationError:
+            return refuse("not a valid contract")
+        bid = self.issued.get(contract.terms.bid_id)
+        if bid is None:
+            return refuse("we never offered this bid")
+        if bid.expires_at <= now:
+            return refuse("this offer has expired")
+        ours = terms_from_bid(bid, self.profile.public_url, contract.terms.contract_id)
+        expected = fingerprint(ours)
+        if contract.fingerprint != expected or fingerprint(contract.terms) != expected:
+            return refuse("the terms differ from our BID")
+        if not signature_valid(
+            contract.fingerprint, contract.requester_signature, contract.requester_jwk
+        ):
+            return refuse("the requester's signature is not valid")
+        try:
+            self.book.move(bid.bid_id, "booked")
+        except InvalidTransition:
+            return refuse("this offer is no longer open")
+        signed = countersign(contract, self.key)
+        self.say(f"COMMIT {contract.terms.contract_id}: countersigned {expected[:16]}...")
+        return {"kind": "countersigned", "contract": signed.model_dump(mode="json")}
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         message = context.message
