@@ -36,6 +36,7 @@ from sovereign_hq.core.retry import RetryDepthExceeded
 from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.core.trace import TraceRecorder, read_trace
+from sovereign_hq.federation.cli import fed_app
 from sovereign_hq.healing.cli import heal_app
 from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
@@ -103,6 +104,7 @@ app.add_typer(trust_app, name="trust")
 app.add_typer(commerce_app, name="commerce")
 app.add_typer(ops_app, name="ops")
 app.add_typer(heal_app, name="heal")
+app.add_typer(fed_app, name="fed")
 console = Console()
 error_console = Console(stderr=True)
 

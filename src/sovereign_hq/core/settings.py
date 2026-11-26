@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     hot_calls_per_day: int = Field(default=5000, ge=1)
     cpu_dollars_per_hour: float = Field(default=0.05, gt=0)
     max_payback_days: float = Field(default=30.0, gt=0)
+    federation_dir: Path = Path("data/state/federation")
+    a2a_host: str = "127.0.0.1"
+    a2a_port: int = Field(default=8300, ge=1024, le=65535)
+    a2a_public_url: str = "http://localhost:8300"
 
 
 @lru_cache
