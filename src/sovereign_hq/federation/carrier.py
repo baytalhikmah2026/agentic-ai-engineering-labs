@@ -53,6 +53,7 @@ from sovereign_hq.trust.enclave import Enclave
 from sovereign_hq.trust.hardware import SimulatedCPU
 
 CMR_SDR_PER_KG = 8.33  # the CMR convention's limit on a road carrier's liability
+NEEDS_SCOPE = {"probe": "agent:negotiate", "commit": "agent:negotiate", "execute": "agent:execute"}
 
 
 def partner_card(profile: PartnerProfile) -> AgentCard:
@@ -126,8 +127,15 @@ class CarrierDesk(AgentExecutor):
         self.claims: dict[str, dict[str, Any]] = {}
         self.say = say
 
-    def handle(self, data: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    def handle(
+        self, data: dict[str, Any], now: datetime | None = None, scopes: set[str] | None = None
+    ) -> dict[str, Any]:
+        """Answer one negotiation message; scopes come from the caller's token (None: no auth)."""
         now = now or datetime.now(UTC)
+        needed = NEEDS_SCOPE.get(str(data.get("kind")))
+        if scopes is not None and needed and needed not in scopes:
+            self.say(f"{str(data.get('kind')).upper()} refused: no {needed} scope")
+            return {"kind": "refused", "reason": f"this token lacks the {needed} scope"}
         if data.get("kind") == "probe":
             return self.on_probe(data, now)
         if data.get("kind") == "commit":
@@ -261,7 +269,15 @@ class CarrierDesk(AgentExecutor):
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         message = context.message
+        auth = context.call_context.state.get("auth")  # set when the partner checks tokens
+        scopes = set(auth.scopes) if auth is not None else None
         if message is not None and CLAIMS_EXT in message.extensions:
+            if scopes is not None and "agent:claims" not in scopes:
+                refusal = new_text_message(
+                    "This token lacks the agent:claims scope.", context_id=context.context_id
+                )
+                await event_queue.enqueue_event(refusal)
+                return
             await self.on_claim(context, event_queue)
             return
         if message is None or NEGOTIATION_EXT not in message.extensions:
@@ -272,7 +288,7 @@ class CarrierDesk(AgentExecutor):
         else:
             data = get_data_parts(message.parts)
             reply = new_data_message(
-                self.handle(data[0] if data else {}), context_id=context.context_id
+                self.handle(data[0] if data else {}, scopes=scopes), context_id=context.context_id
             )
             reply.extensions.append(NEGOTIATION_EXT)
         await event_queue.enqueue_event(reply)

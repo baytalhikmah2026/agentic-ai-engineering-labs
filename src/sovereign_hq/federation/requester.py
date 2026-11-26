@@ -2,13 +2,13 @@
 
 from dataclasses import dataclass
 
-import httpx
 import jwt
 from a2a.client import Client, ClientConfig, ClientFactory
 from a2a.helpers import get_data_parts, new_data_part, new_message, new_raw_part, new_text_part
 from a2a.types import Message, Role, SendMessageConfiguration, SendMessageRequest, Task, TaskState
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from sovereign_hq.federation.connect import make_client
 from sovereign_hq.federation.contract import Contract, open_contract, verify_contract
 from sovereign_hq.federation.discovery import discover, fetch_jwks, send_data
 from sovereign_hq.federation.keys import key_from_jwks
@@ -23,7 +23,7 @@ class PartnerProblem(RuntimeError):
 
 async def request_bid(base_url: str, probe: Probe) -> tuple[Bid | Decline, str]:
     """Return the partner's verified BID and its signed token, or its DECLINE and ""."""
-    async with httpx.AsyncClient(timeout=10) as http:
+    async with make_client(base_url, 10) as http:
         found = await discover(base_url, http)
     if not found.verified:
         raise PartnerProblem(f"{base_url}: {found.problem}")
@@ -80,7 +80,7 @@ async def report_damage(
     contract: Contract, text: str, prefs: UserPrefs, photo: bytes | None, voice: bytes | None
 ) -> ClaimOutcome:
     """Open a claim with the carrier of a contract; answer its modal shift if the user allows."""
-    async with httpx.AsyncClient(timeout=60) as http:
+    async with make_client(contract.terms.provider_url, 60) as http:
         factory = ClientFactory(ClientConfig(streaming=False, httpx_client=http))
         client = await factory.create_from_url(contract.terms.provider_url)
         config = SendMessageConfiguration(accepted_output_modes=prefs.accepted_modes())

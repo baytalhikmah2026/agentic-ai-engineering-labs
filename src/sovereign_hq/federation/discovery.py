@@ -15,6 +15,7 @@ from jwt.utils import base64url_decode
 from pydantic import BaseModel
 
 from sovereign_hq.federation.card import IDENTITY_EXT, JWKS_PATH
+from sovereign_hq.federation.connect import make_client
 from sovereign_hq.federation.keys import key_from_jwks
 
 
@@ -92,15 +93,19 @@ async def discover(base_url: str, http: httpx.AsyncClient) -> Discovered:
     return summarize(base_url, card, await check_signature(card, base_url, http))
 
 
+async def discover_url(url: str) -> Discovered:
+    async with make_client(url, 10) as http:
+        return await discover(url, http)
+
+
 async def crawl(urls: list[str]) -> list[Discovered]:
     """Discover several agents at the same time."""
-    async with httpx.AsyncClient(timeout=10) as http:
-        return list(await asyncio.gather(*(discover(url, http) for url in urls)))
+    return list(await asyncio.gather(*(discover_url(url) for url in urls)))
 
 
 async def ask_agent(base_url: str, text: str) -> str:
     """Send one text message to an agent over A2A and return its text reply."""
-    async with httpx.AsyncClient(timeout=300) as http:  # some agents think for minutes
+    async with make_client(base_url, 300) as http:  # some agents think for minutes
         factory = ClientFactory(ClientConfig(streaming=False, httpx_client=http))
         client = await factory.create_from_url(base_url)
         request = SendMessageRequest(message=new_text_message(text, role=Role.ROLE_USER))
@@ -112,7 +117,7 @@ async def ask_agent(base_url: str, text: str) -> str:
 
 async def send_data(base_url: str, data: dict[str, Any], extension: str) -> dict[str, Any]:
     """Send one data part under an extension over A2A; return the data part that comes back."""
-    async with httpx.AsyncClient(timeout=60) as http:
+    async with make_client(base_url, 60) as http:
         factory = ClientFactory(ClientConfig(streaming=False, httpx_client=http))
         client = await factory.create_from_url(base_url)
         message = new_data_message(data, role=Role.ROLE_USER)
@@ -128,7 +133,7 @@ async def send_data(base_url: str, data: dict[str, Any], extension: str) -> dict
 
 async def fetch_jwks(base_url: str) -> dict[str, Any]:
     """The agent's published keys, from the same site as its card."""
-    async with httpx.AsyncClient(timeout=10) as http:
+    async with make_client(base_url, 10) as http:
         response = await http.get(base_url.rstrip("/") + JWKS_PATH)
         response.raise_for_status()
         return response.json()
