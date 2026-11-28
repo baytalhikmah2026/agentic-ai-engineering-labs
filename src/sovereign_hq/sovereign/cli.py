@@ -1,17 +1,33 @@
 """`sovereign-hq sov ...`: the sovereignty commands of Module 10."""
 
+import asyncio
+import json
+import time
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
 from sovereign_hq.core.settings import get_settings
+from sovereign_hq.federation.connect import make_client
 from sovereign_hq.sovereign.egress import OUTSIDE_WORLD, EgressLog, KillSwitch, audit, load_policy
+from sovereign_hq.sovereign.residency import (
+    RegionalKeyVault,
+    ResidencyPolicy,
+    ResidencyViolation,
+    admit,
+    border_check,
+    load_residency,
+    save_sealed,
+)
 
 sov_app = typer.Typer(help="Sovereignty: borders, identity and private models (Module 10).")
 egress_app = typer.Typer(help="Zero data egress: the allow-list, the log and the kill switch.")
 sov_app.add_typer(egress_app, name="egress")
+residency_app = typer.Typer(help="Territorial residency: regions, envelopes and regional keys.")
+sov_app.add_typer(residency_app, name="residency")
 console = Console()
 
 
@@ -74,3 +90,125 @@ def egress_release() -> None:
         console.print("Kill switch released. Allowed traffic flows again.")
     else:
         console.print("The kill switch was already off.")
+
+
+def residency_policy() -> ResidencyPolicy:
+    return load_residency(get_settings().residency_file)
+
+
+@residency_app.command("show")
+def residency_show() -> None:
+    """List the regions we know and whether they are inside our territory."""
+    policy = residency_policy()
+    table = Table(title=f"Regions (territory {policy.territory}, home {policy.home_region})")
+    for column in ("Region", "City", "Country", "Inside?"):
+        table.add_column(column)
+    for name, region in policy.regions.items():
+        inside = "[green]yes[/]" if policy.inside(name) else "[red]no[/]"
+        table.add_row(name, region.city, region.country, inside)
+    console.print(table)
+
+
+@residency_app.command("lock")
+def residency_lock(
+    resource: Annotated[str, typer.Argument(help="What to create, e.g. archive-bucket")],
+    region: Annotated[str, typer.Option(help="Where to create it")],
+) -> None:
+    """Ask the region lock whether a resource may be created in a region."""
+    try:
+        residency_policy().region_lock(resource, region)
+    except ResidencyViolation as error:
+        console.print(f"[red]Refused:[/] {error}")
+        raise typer.Exit(1) from error
+    console.print(f"[green]Allowed:[/] {resource} may be created in {region}.")
+
+
+@residency_app.command("admit")
+def residency_admit(
+    sender: Annotated[str, typer.Option(help="The agent that sends the data")],
+    origin_region: Annotated[str, typer.Option(help="Where that agent runs")],
+    data_class: Annotated[str, typer.Option(help="personal, operational or public")],
+) -> None:
+    """Run an incoming envelope through the residency-aware check."""
+    data = {
+        "sender": sender,
+        "origin_region": origin_region,
+        "data_class": data_class,
+        "body": {},
+    }
+    try:
+        envelope = admit(residency_policy(), data)
+    except ValidationError as error:
+        console.print(f"[red]Refused before processing:[/] {error.errors()[0]['msg']}")
+        raise typer.Exit(1) from error
+    except ResidencyViolation as error:
+        console.print(f"[red]Refused before processing:[/] {error}")
+        raise typer.Exit(1) from error
+    console.print(f"[green]Admitted:[/] {envelope.data_class} data from {envelope.sender}.")
+
+
+@residency_app.command("seal")
+def residency_seal(
+    name: Annotated[str, typer.Argument(help="A name for the sealed record")],
+    text: Annotated[str, typer.Argument(help="The personal data to protect")],
+    region: Annotated[str, typer.Option(help="The region whose key seals it")],
+) -> None:
+    """Encrypt data with the regional key of one region."""
+    policy = residency_policy()
+    try:
+        policy.region_lock("a personal-data key", region)
+    except ResidencyViolation as error:
+        console.print(f"[red]Refused:[/] {error}")
+        raise typer.Exit(1) from error
+    settings = get_settings()
+    sealed = RegionalKeyVault(settings.sovereign_dir / "keys", region).seal("personal", text)
+    path = settings.sovereign_dir / "sealed" / f"{name}.json"
+    save_sealed(path, sealed)
+    console.print(f"Sealed in {region} with its own key: {path}")
+
+
+@residency_app.command("open")
+def residency_open(
+    name: Annotated[str, typer.Argument(help="The sealed record")],
+    region: Annotated[str, typer.Option(help="The region trying to open it")],
+) -> None:
+    """Decrypt a sealed record, only in the region that sealed it."""
+    settings = get_settings()
+    sealed = json.loads((settings.sovereign_dir / "sealed" / f"{name}.json").read_text("utf-8"))
+    try:
+        text = RegionalKeyVault(settings.sovereign_dir / "keys", region).open(sealed)
+    except ResidencyViolation as error:
+        console.print(f"[red]Refused:[/] {error}")
+        raise typer.Exit(1) from error
+    console.print(f"[green]Opened in {region}:[/] {text}")
+
+
+async def measure_rtt(url: str, tries: int = 5) -> float:
+    """The fastest of a few round trips, in milliseconds, over one open connection."""
+    times = []
+    async with make_client(url, 10) as http:
+        for _ in range(tries + 1):
+            start = time.perf_counter()
+            await http.get(f"{url}/.well-known/agent-card.json")
+            times.append((time.perf_counter() - start) * 1000)
+    return min(times[1:])  # the first one also opened the connection
+
+
+@sov_app.command("border")
+def sov_border(
+    url: Annotated[str, typer.Argument(help="The partner agent to check")],
+    claimed_region: Annotated[str, typer.Option(help="Where the partner says it runs")],
+    rtt_ms: Annotated[float | None, typer.Option(help="Use this round trip instead")] = None,
+) -> None:
+    """The latency border guard: can the partner really be where it says?"""
+    measured = rtt_ms if rtt_ms is not None else asyncio.run(measure_rtt(url))
+    result = border_check(residency_policy(), measured, claimed_region)
+    console.print(
+        f"Round trip {result.rtt_ms:.2f} ms: the partner is at most {result.radius_km} km away."
+    )
+    console.print(
+        f"It claims {result.claimed_region}, {result.claimed_km} km away. "
+        f"Nearest foreign region: {result.nearest_foreign_km} km."
+    )
+    colours = {"impossible": "red", "inside": "green", "unproven": "yellow"}
+    console.print(f"Verdict: [bold {colours[result.verdict]}]{result.verdict}[/]")

@@ -1,0 +1,12 @@
+# Caravan's data territory. Personal data (GDPR) and the keys that protect it stay in the EU.
+territory: EU
+home_region: eu-central
+regions:
+  eu-central: {city: Frankfurt, country: DE, territory: EU, lat: 50.11, lon: 8.68}
+  eu-west: {city: Amsterdam, country: NL, territory: EU, lat: 52.37, lon: 4.90}
+  eu-south: {city: Milan, country: IT, territory: EU, lat: 45.46, lon: 9.19}
+  uk-south: {city: London, country: GB, territory: UK, lat: 51.51, lon: -0.13}
+  tr-west: {city: Istanbul, country: TR, territory: TR, lat: 41.01, lon: 28.98}
+  me-central: {city: Dubai, country: AE, territory: AE, lat: 25.20, lon: 55.27}
+  me-south: {city: Riyadh, country: SA, territory: SA, lat: 24.71, lon: 46.68}
+  us-east: {city: Ashburn, country: US, territory: US, lat: 39.04, lon: -77.49}

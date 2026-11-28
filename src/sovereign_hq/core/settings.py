@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     sovereign_dir: Path = Path("data/state/sovereign")
     egress_policy_file: Path = Path("agents/egress.yaml")
     egress_log: Path = Path("data/state/sovereign/egress.jsonl")
+    residency_file: Path = Path("agents/residency.yaml")
 
 
 @lru_cache
