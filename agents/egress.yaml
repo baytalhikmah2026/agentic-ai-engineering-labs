@@ -1,0 +1,6 @@
+# Where Caravan's agents may send data over HTTP. Everything else is blocked and logged.
+# Our partners, registries and identity provider all run on this computer in the course.
+allowed_hosts:
+  - localhost
+  - 127.0.0.1
+  - "::1"

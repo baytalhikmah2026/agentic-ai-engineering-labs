@@ -14,6 +14,7 @@ import httpx
 
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.federation.oauth import TOKEN_PATH
+from sovereign_hq.sovereign.egress import EgressLog, GuardedTransport, KillSwitch, load_policy
 
 _tokens: dict[str, tuple[str, float]] = {}  # token URL -> (access token, expiry time)
 
@@ -56,11 +57,20 @@ def access_token(context: ssl.SSLContext) -> str | None:
     return body["access_token"]
 
 
+def guarded(inner: httpx.AsyncBaseTransport) -> GuardedTransport:
+    """Every connection passes the egress guard (Lab 91) on its way out."""
+    settings = get_settings()
+    policy = load_policy(settings.egress_policy_file)
+    switch = KillSwitch(settings.sovereign_dir / "killswitch.json")
+    return GuardedTransport(policy, EgressLog(settings.egress_log), inner, switch)
+
+
 def make_client(url: str, timeout: float) -> httpx.AsyncClient:
     """An HTTP client for this agent address: secure for https://, plain otherwise."""
     if not url.startswith("https://"):
-        return httpx.AsyncClient(timeout=timeout)
+        return httpx.AsyncClient(timeout=timeout, transport=guarded(httpx.AsyncHTTPTransport()))
     context = tls_context()
     token = access_token(context)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    return httpx.AsyncClient(timeout=timeout, verify=context, headers=headers)
+    transport = guarded(httpx.AsyncHTTPTransport(verify=context))
+    return httpx.AsyncClient(timeout=timeout, headers=headers, transport=transport)

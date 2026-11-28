@@ -17,6 +17,9 @@ services:
     container_name: shq-ollama
     ports:
       - "11434:11434"
+    networks:
+      - default
+      - sealed
     volumes:
       - ollama-models:/root/.ollama
     restart: unless-stopped
@@ -91,6 +94,20 @@ services:
     command: ["partner", "gulf-reefer", "--host", "0.0.0.0"]
     ports:
       - "8301:8301"
+
+  sealed-probe:
+    image: python:3.13.18-slim-trixie
+    container_name: shq-sealed-probe
+    profiles: ["sovereign"]
+    networks:
+      - sealed
+    volumes:
+      - ./scripts/egress_probe.py:/probe.py:ro
+    command: ["python", "/probe.py", "http://ollama:11434/api/version", "https://pypi.org/simple/"]
+
+networks:
+  sealed:
+    internal: true  # no gateway: containers on it can reach each other, never the internet
 
 volumes:
   ollama-models:

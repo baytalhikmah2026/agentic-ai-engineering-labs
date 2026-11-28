@@ -12,7 +12,9 @@ COPY src/sovereign_hq/__init__.py src/sovereign_hq/__init__.py
 COPY src/sovereign_hq/core/ src/sovereign_hq/core/
 COPY src/sovereign_hq/federation/ src/sovereign_hq/federation/
 COPY src/sovereign_hq/trust/ src/sovereign_hq/trust/
+COPY src/sovereign_hq/sovereign/ src/sovereign_hq/sovereign/
 COPY agents/partners/ agents/partners/
+COPY agents/egress.yaml agents/egress.yaml
 ENV PATH=/app/.venv/bin:$PATH PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1
 
 # Each partner keeps its key in a volume, owned by the user the agent runs as

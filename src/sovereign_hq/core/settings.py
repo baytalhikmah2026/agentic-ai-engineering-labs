@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     deals_file: Path = Path("data/state/federation/deals.json")
     signed_contracts_dir: Path = Path("data/state/federation/contracts")
     a2a_idp_url: str = "https://localhost:8320"
+    sovereign_dir: Path = Path("data/state/sovereign")
+    egress_policy_file: Path = Path("agents/egress.yaml")
+    egress_log: Path = Path("data/state/sovereign/egress.jsonl")
 
 
 @lru_cache
