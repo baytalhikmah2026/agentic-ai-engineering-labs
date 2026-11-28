@@ -87,6 +87,7 @@ from sovereign_hq.orchestration.reflection import ReflectionLoop
 from sovereign_hq.orchestration.router import Router
 from sovereign_hq.orchestration.supervisor import Supervisor, Worker
 from sovereign_hq.orchestration.triad import Triad
+from sovereign_hq.sovereign.cli import sov_app
 from sovereign_hq.trust.cli import trust_app
 
 app = typer.Typer(help="Sovereign HQ: Caravan Logistics' digital headquarters of AI agents.")
@@ -105,6 +106,7 @@ app.add_typer(commerce_app, name="commerce")
 app.add_typer(ops_app, name="ops")
 app.add_typer(heal_app, name="heal")
 app.add_typer(fed_app, name="fed")
+app.add_typer(sov_app, name="sov")
 console = Console()
 error_console = Console(stderr=True)
 

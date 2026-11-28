@@ -1,0 +1,14 @@
+# A stable in-cluster name for the shipment tracker from Lab 30: http://shipment-tracker
+apiVersion: v1
+kind: Service
+metadata:
+  name: shipment-tracker
+  namespace: sovereign-hq
+  labels:
+    app.kubernetes.io/part-of: sovereign-hq
+spec:
+  selector:
+    app.kubernetes.io/name: shipment-tracker
+  ports:
+    - port: 80
+      targetPort: 80
