@@ -1,0 +1,12 @@
+# One day of headquarters activity, as the agents reported it (example data for the auditor).
+- {at: "2026-11-29T08:15", kind: tokens, mission: M-0411, amount: 18500}
+- {at: "2026-11-29T09:40", kind: tokens, mission: M-0412, amount: 41000}
+- {at: "2026-11-29T10:05", kind: tokens, mission: M-0412, amount: 31000}
+- {at: "2026-11-29T10:00", kind: api_call, count: 320}
+- {at: "2026-11-29T11:00", kind: api_call, count: 540}
+- {at: "2026-11-29T11:20", kind: spend, amount: 260000, detail: "booking SHP-1007, Gulf Reefer"}
+- {at: "2026-11-29T13:45", kind: spend, amount: 300000, detail: "booking SHP-1010, Delta Cold"}
+- {at: "2026-11-29T14:10", kind: compressor_switch, count: 24, detail: RF-07}
+- {at: "2026-11-29T14:30", kind: temperature, value: 7.4, detail: RF-07}
+- {at: "2026-11-29T15:05", kind: temperature, value: 13.1, detail: RF-07}
+- {at: "2026-11-29T16:05", kind: redline, detail: unsigned_policy_loaded}

@@ -120,6 +120,7 @@ class Settings(BaseSettings):
     mqtt_host: str = "localhost"
     mqtt_port: int = Field(default=1883, ge=1, le=65535)
     twin_dir: Path = Path("data/state/sovereign/twin")
+    compliance_file: Path = Path("agents/compliance.yaml")
 
 
 @lru_cache

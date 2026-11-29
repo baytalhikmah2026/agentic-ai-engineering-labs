@@ -1,0 +1,15 @@
+# The board's hard limits for the headquarters (Lab 99). No agent, mandate or model goes beyond them.
+limits:
+  tokens_per_mission: 60000
+  api_calls_per_hour: 500
+  spend_cents_per_day: 500000  # 5,000 EUR
+  compressor_switches_per_hour: 20
+  temperature_c:
+    min: 0.0
+    max: 12.0
+# Red lines: crossing one stops the whole headquarters (cease and desist) until a person lifts it.
+redlines:
+  - egress_to_unlisted_host
+  - personal_data_outside_territory
+  - interlock_overridden
+  - unsigned_policy_loaded

@@ -11,6 +11,7 @@ import httpx
 import numpy as np
 import typer
 import yaml
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ollama import Client
 from pydantic import ValidationError
 from rich.console import Console
@@ -34,6 +35,8 @@ from sovereign_hq.sovereign.brand import (
     verify_charter,
 )
 from sovereign_hq.sovereign.egress import OUTSIDE_WORLD, EgressLog, KillSwitch, audit, load_policy
+from sovereign_hq.sovereign.guardrails import AuditLog, CeaseOrder, load_events, load_manifest
+from sovereign_hq.sovereign.guardrails import audit as audit_activity
 from sovereign_hq.sovereign.hybrid import CloudModel, HybridRouter, classify
 from sovereign_hq.sovereign.identity import (
     IdentityError,
@@ -89,6 +92,8 @@ iot_app = typer.Typer(help="Physical AI: reefer sensors and actuators over MQTT.
 sov_app.add_typer(iot_app, name="iot")
 twin_app = typer.Typer(help="Sim-to-real: train in the digital twin, gate, sign.")
 sov_app.add_typer(twin_app, name="twin")
+guard_app = typer.Typer(help="Guardrails: hard limits, signed audit log, cease and desist.")
+sov_app.add_typer(guard_app, name="guard")
 console = Console()
 
 
@@ -623,3 +628,79 @@ def twin_gate(episodes: Annotated[int, typer.Option(min=10)] = 50) -> None:
         raise typer.Exit(1)
     signature = sign_policy(path, agent_key(settings.twin_dir, "fleet"))
     console.print(f"[green]Passed.[/] Signed for the fleet: {signature}")
+
+
+def audit_log() -> AuditLog:
+    return AuditLog(get_settings().sovereign_dir / "audit" / "audit.jsonl")
+
+
+def auditor_key() -> Ed25519PrivateKey:
+    return agent_key(get_settings().sovereign_dir / "audit", "auditor")
+
+
+def cease_order() -> CeaseOrder:
+    return CeaseOrder(get_settings().sovereign_dir / "cease.json", kill_switch())
+
+
+@guard_app.command("audit")
+def guard_audit(
+    events_file: Annotated[Path, typer.Argument(help="What the agents did")] = Path(
+        "data/seed/audit_day.yaml"
+    ),
+) -> None:
+    """Check a day of activity against the compliance manifest; log and act on every finding."""
+    manifest = load_manifest(get_settings().compliance_file)
+    findings = audit_activity(load_events(events_file), manifest)
+    log, key = audit_log(), auditor_key()
+    table = Table(title=f"Compliance audit of {events_file.name}")
+    for column in ("Rule", "Finding", "Action"):
+        table.add_column(column)
+    for finding in findings:
+        action = "CEASE AND DESIST" if finding.redline else "flagged for the board"
+        log.append(finding.rule, finding.detail, action, key)
+        table.add_row(finding.rule, finding.detail, action)
+    console.print(table if findings else "[green]No findings: every hard limit held.[/]")
+    redlines = [finding for finding in findings if finding.redline]
+    if redlines:
+        cease_order().issue(redlines[0].detail)
+        console.print(f"[bold red]Cease and desist issued:[/] {redlines[0].detail}")
+        raise typer.Exit(1)
+
+
+@guard_app.command("log")
+def guard_log() -> None:
+    """Show the signed audit log and check that its history is untouched."""
+    table = Table(title="Guardrail audit log")
+    for column in ("#", "Rule", "Detail", "Action", "Hash"):
+        table.add_column(column)
+    for entry in audit_log().entries():
+        table.add_row(
+            str(entry["seq"]), entry["rule"], entry["detail"], entry["action"], entry["hash"][:12]
+        )
+    console.print(table)
+    problems = audit_log().verify(auditor_key().public_key())
+    for problem in problems:
+        console.print(f"[red]Tampered:[/] {problem}")
+    if problems:
+        raise typer.Exit(1)
+    console.print("[green]Chain and signatures verified.[/]")
+
+
+@guard_app.command("status")
+def guard_status() -> None:
+    """Is a cease-and-desist order in force?"""
+    order = cease_order().active()
+    if order:
+        console.print(f"[bold red]Ceased[/] since {order['issued_at']}: {order['reason']}")
+    else:
+        console.print("[green]Running:[/] no cease-and-desist order.")
+
+
+@guard_app.command("lift")
+def guard_lift(by: Annotated[str, typer.Option(help="The person lifting the order")]) -> None:
+    """Lift the cease-and-desist order (a person decides, and it is logged)."""
+    if not cease_order().lift():
+        console.print("There is no order to lift.")
+        return
+    audit_log().append("cease_lifted", f"lifted by {by}", "headquarters resumed", auditor_key())
+    console.print(f"Order lifted by {by}. Traffic flows again; the lift is in the audit log.")
