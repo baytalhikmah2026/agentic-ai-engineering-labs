@@ -15,9 +15,11 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
+from sovereign_hq.core.seed import SeedData
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.federation.connect import make_client
 from sovereign_hq.federation.keys import agent_key
+from sovereign_hq.llm.client import LLM
 from sovereign_hq.sovereign.brand import (
     BrandError,
     BrandGuardrail,
@@ -31,6 +33,7 @@ from sovereign_hq.sovereign.brand import (
     verify_charter,
 )
 from sovereign_hq.sovereign.egress import OUTSIDE_WORLD, EgressLog, KillSwitch, audit, load_policy
+from sovereign_hq.sovereign.hybrid import CloudModel, HybridRouter, classify
 from sovereign_hq.sovereign.identity import (
     IdentityError,
     MandateGate,
@@ -65,6 +68,8 @@ model_app = typer.Typer(help="The private inference engine: pinned weights and h
 sov_app.add_typer(model_app, name="model")
 brand_app = typer.Typer(help="Entity verification: JSON-LD brand, did:web, trust graph, charter.")
 sov_app.add_typer(brand_app, name="brand")
+hybrid_app = typer.Typer(help="Hybrid models: sovereign requests local, public ones to the cloud.")
+sov_app.add_typer(hybrid_app, name="hybrid")
 console = Console()
 
 
@@ -478,3 +483,48 @@ def brand_check(
     console.print(f"[{'green' if accepted else 'red'}]{reason}[/]")
     if not accepted:
         raise typer.Exit(1)
+
+
+def customers() -> list[str]:
+    shipments = SeedData(get_settings().data_dir).shipments
+    return sorted({shipment["customer"] for shipment in shipments.values()})
+
+
+@hybrid_app.command("classify")
+def hybrid_classify(prompt: Annotated[str, typer.Argument(help="A request for a model")]) -> None:
+    """The pre-flight check alone: PUBLIC or SOVEREIGN, and why."""
+    result = classify(prompt, customers())
+    colour = "green" if result.label == "PUBLIC" else "yellow"
+    console.print(f"[bold {colour}]{result.label}[/] {', '.join(result.reasons)}")
+
+
+@hybrid_app.command("ask")
+def hybrid_ask(
+    prompt: Annotated[str, typer.Argument(help="A request for a model")],
+    sanitize: Annotated[bool, typer.Option(help="Scrub identifiers before using the cloud")] = True,
+) -> None:
+    """Route one request: classify, scrub if needed, send it to the right model."""
+    settings = get_settings()
+    cloud = CloudModel(
+        settings.cloud_base_url,
+        settings.cloud_api_key.get_secret_value(),
+        settings.cloud_model,
+        load_policy(settings.egress_policy_file),
+        EgressLog(settings.egress_log),
+        kill_switch(),
+    )
+    local = LLM(settings)
+    router = HybridRouter(
+        customers(),
+        local=lambda text: local.chat([{"role": "user", "content": text}]).text,
+        cloud=cloud.ask,
+    )
+    try:
+        routed = router.route(prompt, sanitize=sanitize)
+    except PermissionError as error:
+        console.print(f"[red]Not sent:[/] {error}")
+        raise typer.Exit(1) from error
+    reasons = ", ".join(routed.reasons)
+    console.print(f"[bold]{routed.label}[/] -> [bold]{routed.target}[/] {reasons}")
+    console.print(f"[dim]Sent:[/] {routed.sent}")
+    console.print(routed.answer)
