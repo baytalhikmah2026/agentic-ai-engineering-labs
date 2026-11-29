@@ -3,9 +3,12 @@
 import asyncio
 import json
 import time
+from datetime import date
+from pathlib import Path
 from typing import Annotated
 
 import typer
+import yaml
 from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
@@ -13,6 +16,18 @@ from rich.table import Table
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.federation.connect import make_client
 from sovereign_hq.sovereign.egress import OUTSIDE_WORLD, EgressLog, KillSwitch, audit, load_policy
+from sovereign_hq.sovereign.identity import (
+    IdentityError,
+    MandateGate,
+    SecureElement,
+    issue_credential,
+    new_request,
+    present,
+    read_disclosure,
+    split,
+    verify_presentation,
+    wallet_key,
+)
 from sovereign_hq.sovereign.residency import (
     RegionalKeyVault,
     ResidencyPolicy,
@@ -28,6 +43,8 @@ egress_app = typer.Typer(help="Zero data egress: the allow-list, the log and the
 sov_app.add_typer(egress_app, name="egress")
 residency_app = typer.Typer(help="Territorial residency: regions, envelopes and regional keys.")
 sov_app.add_typer(residency_app, name="residency")
+id_app = typer.Typer(help="The agent's digital twin identity: an SD-JWT credential.")
+sov_app.add_typer(id_app, name="id")
 console = Console()
 
 
@@ -212,3 +229,94 @@ def sov_border(
     )
     colours = {"impossible": "red", "inside": "green", "unproven": "yellow"}
     console.print(f"Verdict: [bold {colours[result.verdict]}]{result.verdict}[/]")
+
+
+PERSON = "agents/identity/layla-haddad.yaml"
+
+
+def identity_paths() -> tuple[Path, Path, Path]:
+    folder = get_settings().sovereign_dir / "identity"
+    return (
+        folder / "issuer.jwk.json",
+        folder / "secure-element" / "caravan-hq.jwk.json",
+        folder / "agent-twin.sd-jwt",
+    )
+
+
+def load_credential() -> str:
+    path = identity_paths()[2]
+    if not path.exists():
+        console.print("No credential yet. Run: uv run sovereign-hq sov id issue")
+        raise typer.Exit(1)
+    return path.read_text(encoding="utf-8")
+
+
+@id_app.command("issue")
+def id_issue() -> None:
+    """The wallet issuer signs a twin credential for our agent (selective claims hidden)."""
+    person = yaml.safe_load(Path(PERSON).read_text(encoding="utf-8"))
+    issuer_path, element_path, credential_path = identity_paths()
+    element = SecureElement(element_path)
+    credential = issue_credential(
+        wallet_key(issuer_path),
+        person["issuer"],
+        element.public_jwk(),
+        person["visible"],
+        person["selective"],
+    )
+    credential_path.write_text(credential, encoding="utf-8")
+    hidden = len(split(credential)[1])
+    console.print(f"Issued {credential_path}: {len(credential)} characters, {hidden} hidden claims")
+
+
+@id_app.command("show")
+def id_show() -> None:
+    """The holder's own view: every hidden claim it could disclose."""
+    table = Table(title="Agent twin credential (holder's view)")
+    for column in ("Claim", "Value"):
+        table.add_column(column)
+    for disclosure in split(load_credential())[1]:
+        name, value = read_disclosure(disclosure)
+        table.add_row(name, json.dumps(value))
+    console.print(table)
+
+
+def prove(claims: list[str], verifier: str, purpose: str) -> dict:
+    """One OpenID4VP-style round: the verifier asks, the agent presents, the verifier checks."""
+    issuer_path, element_path, _ = identity_paths()
+    request = new_request(verifier, claims, purpose)
+    presentation = present(load_credential(), request, SecureElement(element_path))
+    return verify_presentation(presentation, wallet_key(issuer_path), request)
+
+
+@id_app.command("prove")
+def id_prove(
+    claim: Annotated[list[str], typer.Option(help="A claim the verifier asks for")],
+    verifier: Annotated[str, typer.Option(help="Who asks")] = "gulf-reefer",
+) -> None:
+    """Show a verifier only the claims it asks for, bound to its fresh nonce."""
+    try:
+        seen = prove(claim, verifier, "check who this agent acts for")
+    except IdentityError as error:
+        console.print(f"[red]Not accepted:[/] {error}")
+        raise typer.Exit(1) from error
+    console.print(f"[green]{verifier} accepted the presentation.[/] It sees:")
+    console.print_json(data=seen)
+
+
+@id_app.command("act")
+def id_act(
+    action: Annotated[str, typer.Argument(help="e.g. book_carrier")],
+    amount: Annotated[float, typer.Option(min=0, help="Value in EUR")] = 0.0,
+) -> None:
+    """The mandate gate: may the agent do this, for this amount, on its human's behalf?"""
+    try:
+        seen = prove(["role", "mandate"], "caravan-hq-gate", f"authorize {action}")
+    except IdentityError as error:
+        console.print(f"[red]Refused:[/] {error}")
+        raise typer.Exit(1) from error
+    reason = MandateGate(seen["mandate"]).check(action, amount, date.today())
+    if reason:
+        console.print(f"[red]Refused:[/] {reason}")
+        raise typer.Exit(1)
+    console.print(f"[green]Allowed:[/] {action} for {amount:.2f} EUR, within the mandate.")

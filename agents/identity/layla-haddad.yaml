@@ -1,0 +1,17 @@
+# The person our HQ agent acts for, as her wallet's issuer certifies it (example data).
+issuer: https://wallet.caravan.example
+holder_agent: caravan-hq
+visible:
+  sub: agent:caravan-hq
+  organization: Caravan Logistics
+selective:
+  given_name: Layla
+  family_name: Haddad
+  birthdate: "1988-04-12"
+  nationality: NL
+  employee_id: CRV-0417
+  role: Operations Manager
+  mandate:
+    actions: [book_carrier, file_customs]
+    max_eur: 2500
+    valid_until: "2027-06-30"
