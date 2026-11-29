@@ -38,6 +38,7 @@ from sovereign_hq.core.settings import Settings, get_settings
 from sovereign_hq.core.trace import TraceRecorder, read_trace
 from sovereign_hq.federation.cli import fed_app
 from sovereign_hq.healing.cli import heal_app
+from sovereign_hq.hq.cli import mission_app
 from sovereign_hq.llm.budget import BudgetExceeded, TokenBudget
 from sovereign_hq.llm.client import LLM
 from sovereign_hq.llm.embeddings import Embedder
@@ -107,6 +108,7 @@ app.add_typer(ops_app, name="ops")
 app.add_typer(heal_app, name="heal")
 app.add_typer(fed_app, name="fed")
 app.add_typer(sov_app, name="sov")
+app.add_typer(mission_app, name="hq")
 console = Console()
 error_console = Console(stderr=True)
 
