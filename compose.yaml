@@ -123,6 +123,15 @@ services:
       - ./scripts/private_bench.py:/bench.py:ro
     command: ["python", "/bench.py", "http://ollama-private:11434", "qwen3.5:4b"]
 
+  mosquitto:
+    image: eclipse-mosquitto:2.1.2-alpine
+    container_name: shq-mosquitto
+    profiles: ["iot"]
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./infra/iot/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
   sealed-probe:
     image: python:3.13.18-slim-trixie
     container_name: shq-sealed-probe
