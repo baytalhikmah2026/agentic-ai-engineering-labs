@@ -114,6 +114,9 @@ class Settings(BaseSettings):
     residency_file: Path = Path("agents/residency.yaml")
     models_lock_file: Path = Path("data/state/sovereign/models.lock.json")
     brand_dir: Path = Path("agents/brand")
+    cloud_base_url: str = "http://localhost:11434/v1"
+    cloud_api_key: SecretStr = SecretStr("ollama")
+    cloud_model: str = "qwen3.5:4b"
 
 
 @lru_cache
