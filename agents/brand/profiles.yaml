@@ -1,0 +1,14 @@
+# What each public profile says about us, as a crawler noted it (example data).
+# kind sets the weight; links_to is the website the profile itself points to.
+https://github.com/caravan-logistics:
+  kind: code
+  links_to: https://caravan.example
+https://www.linkedin.com/company/caravan-logistics:
+  kind: social
+  links_to: https://caravan.example
+https://www.kvk.nl/en/search/?q=caravan-logistics:
+  kind: registry
+  links_to: https://caravan.example
+https://www.wikidata.org/wiki/Q999999999:
+  kind: knowledge
+  links_to: https://caravan-logistics.example.org

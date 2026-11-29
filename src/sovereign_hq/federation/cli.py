@@ -14,6 +14,7 @@ import uvicorn
 from a2a.types import TaskState
 from a2a.utils.errors import A2AError
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from google.protobuf.json_format import MessageToDict
 from rich.console import Console
 from rich.markdown import Markdown
@@ -53,6 +54,7 @@ from sovereign_hq.federation.requester import (
 from sovereign_hq.federation.server import TrackingDesk, build_app
 from sovereign_hq.federation.trip import plan_trip
 from sovereign_hq.federation.ux import UserPrefs
+from sovereign_hq.sovereign.brand import DID_PATH, brand_manifest, did_document, did_web, load_yaml
 from sovereign_hq.trust.attestation import TrustPolicy, Verifier
 from sovereign_hq.trust.hardware import measure
 
@@ -63,11 +65,22 @@ console = Console()
 
 
 def hq_app(settings: Settings) -> FastAPI:
-    """Caravan HQ as an A2A agent: signed card, public keys, tracking desk."""
+    """Caravan HQ as an A2A agent: signed card, public keys, tracking desk, DID and brand."""
     key = agent_key(settings.federation_dir, "hq")
     card = sign_card(hq_card(settings.a2a_public_url), key, settings.a2a_public_url)
     desk = TrackingDesk(SeedData(settings.data_dir).shipments)
-    return build_app(card, desk, key.public_key())
+    app = build_app(card, desk, key.public_key())
+    brand = load_yaml(settings.brand_dir / "brand.yaml")
+    did = did_web(settings.a2a_public_url)
+    document = did_document(did, key.public_key(), settings.a2a_public_url, brand["website"])
+    manifest = brand_manifest(brand, did)
+    app.add_api_route(DID_PATH, lambda: document, methods=["GET"])
+    app.add_api_route(
+        "/brand.jsonld",
+        lambda: JSONResponse(manifest, media_type="application/ld+json"),
+        methods=["GET"],
+    )
+    return app
 
 
 @fed_app.command("card")

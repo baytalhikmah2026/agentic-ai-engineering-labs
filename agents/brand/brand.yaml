@@ -1,0 +1,27 @@
+# Caravan Logistics' public identity (example data): the source of its JSON-LD brand manifest,
+# its did:web document and its signed mission charter.
+name: Caravan Logistics
+legal_name: Caravan Logistics B.V.
+website: https://caravan.example
+logo: https://caravan.example/logo.png
+founding_date: "2011-03-01"
+country: NL
+mission: >-
+  We move temperature-sensitive goods between Europe and the Gulf safely, on time and within
+  the law.
+knows_about:
+  - cold-chain logistics
+  - reefer transport
+  - customs clearance
+  - pharmaceutical freight
+same_as:
+  - https://github.com/caravan-logistics
+  - https://www.linkedin.com/company/caravan-logistics
+  - https://www.kvk.nl/en/search/?q=caravan-logistics
+  - https://www.wikidata.org/wiki/Q999999999
+charter:
+  topics:
+    cold-chain: [reefer, temperature, cold, insulin, vaccine, pharma]
+    transport: [truck, shipment, carrier, route, delivery, booking, pallet]
+    customs: [customs, border, declaration, tariff, permit]
+  refused: [weapon, sanctioned, falsify, fake invoice, bribe, smuggle]

@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import typer
 import yaml
 from ollama import Client
@@ -16,6 +17,19 @@ from rich.table import Table
 
 from sovereign_hq.core.settings import get_settings
 from sovereign_hq.federation.connect import make_client
+from sovereign_hq.federation.keys import agent_key
+from sovereign_hq.sovereign.brand import (
+    BrandError,
+    BrandGuardrail,
+    brand_manifest,
+    did_document,
+    did_url,
+    did_web,
+    load_yaml,
+    sign_charter,
+    trust_graph,
+    verify_charter,
+)
 from sovereign_hq.sovereign.egress import OUTSIDE_WORLD, EgressLog, KillSwitch, audit, load_policy
 from sovereign_hq.sovereign.identity import (
     IdentityError,
@@ -49,6 +63,8 @@ id_app = typer.Typer(help="The agent's digital twin identity: an SD-JWT credenti
 sov_app.add_typer(id_app, name="id")
 model_app = typer.Typer(help="The private inference engine: pinned weights and hardening.")
 sov_app.add_typer(model_app, name="model")
+brand_app = typer.Typer(help="Entity verification: JSON-LD brand, did:web, trust graph, charter.")
+sov_app.add_typer(brand_app, name="brand")
 console = Console()
 
 
@@ -385,3 +401,80 @@ def model_harden(
     if problems:
         raise typer.Exit(1)
     console.print(f"[green]{service} is sealed:[/] internal networks only, no published ports.")
+
+
+def charter_file() -> Path:
+    return get_settings().sovereign_dir / "brand" / "charter.jwt"
+
+
+@brand_app.command("manifest")
+def brand_show_manifest() -> None:
+    """Print the JSON-LD brand manifest (what HQ serves at /brand.jsonld)."""
+    settings = get_settings()
+    brand = load_yaml(settings.brand_dir / "brand.yaml")
+    console.print_json(data=brand_manifest(brand, did_web(settings.a2a_public_url)))
+
+
+@brand_app.command("did")
+def brand_did() -> None:
+    """Print HQ's did:web document (what HQ serves at /.well-known/did.json)."""
+    settings = get_settings()
+    brand = load_yaml(settings.brand_dir / "brand.yaml")
+    key = agent_key(settings.federation_dir, "hq")
+    did = did_web(settings.a2a_public_url)
+    document = did_document(did, key.public_key(), settings.a2a_public_url, brand["website"])
+    console.print_json(data=document)
+
+
+@brand_app.command("trust")
+def brand_trust() -> None:
+    """Score the sameAs trust graph: which profiles really point back to us?"""
+    settings = get_settings()
+    brand = load_yaml(settings.brand_dir / "brand.yaml")
+    score, rows = trust_graph(brand, load_yaml(settings.brand_dir / "profiles.yaml"))
+    table = Table(title="sameAs trust graph")
+    for column in ("Profile", "Kind", "Links back?"):
+        table.add_column(column)
+    for url, kind, confirmed in rows:
+        table.add_row(url, kind, "[green]yes[/]" if confirmed else "[red]no[/]")
+    console.print(table)
+    console.print(f"Entity score: [bold]{score:.2f}[/] (confirmed weight / claimed weight)")
+
+
+@brand_app.command("sign")
+def brand_sign() -> None:
+    """Sign the mission charter with HQ's key, the one named in the DID document."""
+    settings = get_settings()
+    brand = load_yaml(settings.brand_dir / "brand.yaml")
+    key = agent_key(settings.federation_dir, "hq")
+    token = sign_charter(brand, key, did_web(settings.a2a_public_url))
+    charter_file().parent.mkdir(parents=True, exist_ok=True)
+    charter_file().write_text(token, encoding="utf-8")
+    console.print(f"Signed the charter: {charter_file()}")
+
+
+async def fetch_did_document(did: str) -> dict:
+    url = did_url(did)
+    async with make_client(url, 10) as http:
+        response = await http.get(url)
+        response.raise_for_status()
+        return response.json()
+
+
+@brand_app.command("check")
+def brand_check(
+    instruction: Annotated[str, typer.Argument(help="An instruction given to the agent")],
+) -> None:
+    """The brand guardrail: resolve HQ's DID, verify the charter, then judge the instruction."""
+    did = did_web(get_settings().a2a_public_url)
+    try:
+        token = charter_file().read_text(encoding="utf-8")
+        charter = verify_charter(token, asyncio.run(fetch_did_document(did)))
+    except (BrandError, FileNotFoundError, httpx.HTTPError) as error:
+        console.print(f"[red]No trusted charter:[/] {error}")
+        raise typer.Exit(1) from error
+    accepted, reason = BrandGuardrail(charter).check(instruction)
+    console.print(f"Charter verified through {did}")
+    console.print(f"[{'green' if accepted else 'red'}]{reason}[/]")
+    if not accepted:
+        raise typer.Exit(1)
