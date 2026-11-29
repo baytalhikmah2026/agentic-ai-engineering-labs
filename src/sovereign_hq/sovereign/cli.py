@@ -9,6 +9,7 @@ from typing import Annotated
 
 import typer
 import yaml
+from ollama import Client
 from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
@@ -28,6 +29,7 @@ from sovereign_hq.sovereign.identity import (
     verify_presentation,
     wallet_key,
 )
+from sovereign_hq.sovereign.models import describe, hardening_problems, pin, verify
 from sovereign_hq.sovereign.residency import (
     RegionalKeyVault,
     ResidencyPolicy,
@@ -45,6 +47,8 @@ residency_app = typer.Typer(help="Territorial residency: regions, envelopes and 
 sov_app.add_typer(residency_app, name="residency")
 id_app = typer.Typer(help="The agent's digital twin identity: an SD-JWT credential.")
 sov_app.add_typer(id_app, name="id")
+model_app = typer.Typer(help="The private inference engine: pinned weights and hardening.")
+sov_app.add_typer(model_app, name="model")
 console = Console()
 
 
@@ -320,3 +324,64 @@ def id_act(
         console.print(f"[red]Refused:[/] {reason}")
         raise typer.Exit(1)
     console.print(f"[green]Allowed:[/] {action} for {amount:.2f} EUR, within the mandate.")
+
+
+def model_server() -> Client:
+    return Client(host=str(get_settings().ollama_host))
+
+
+@model_app.command("inspect")
+def model_inspect() -> None:
+    """Show how the chat and embedding models are stored: format, size and quantization."""
+    settings = get_settings()
+    table = Table(title="Local model weights")
+    for column in ("Model", "Format", "Parameters", "Quantization", "Size", "Bits per weight"):
+        table.add_column(column)
+    for name in (settings.chat_model, settings.embed_model):
+        model = describe(model_server(), name)
+        bits = model.bits_per_weight()
+        table.add_row(
+            name,
+            model.format,
+            model.parameter_size,
+            model.quantization_level,
+            f"{model.size / 1e9:.2f} GB",
+            f"{bits:.1f}" if bits else "?",
+        )
+    console.print(table)
+
+
+@model_app.command("pin")
+def model_pin() -> None:
+    """Record the digest of every model the agents use, like a lock file for weights."""
+    settings = get_settings()
+    names = [settings.chat_model, settings.embed_model]
+    pinned = pin(model_server(), names, settings.models_lock_file)
+    for model in pinned:
+        console.print(f"Pinned {model.name} at {model.digest[:12]}")
+    console.print(f"Saved {settings.models_lock_file}")
+
+
+@model_app.command("verify")
+def model_verify() -> None:
+    """Check the weights on the model server still match the pins."""
+    problems = verify(model_server(), get_settings().models_lock_file)
+    for problem in problems:
+        console.print(f"[red]Mismatch:[/] {problem}")
+    if problems:
+        raise typer.Exit(1)
+    console.print("[green]Every model matches its pinned digest.[/]")
+
+
+@model_app.command("harden")
+def model_harden(
+    service: Annotated[str, typer.Argument(help="The Compose service to check")] = "ollama-private",
+) -> None:
+    """Check a model server in compose.yaml is sealed off and configured for many agents."""
+    compose = yaml.safe_load(Path("compose.yaml").read_text(encoding="utf-8"))
+    problems = hardening_problems(compose, service)
+    for problem in problems:
+        console.print(f"[red]Not hardened:[/] {problem}")
+    if problems:
+        raise typer.Exit(1)
+    console.print(f"[green]{service} is sealed:[/] internal networks only, no published ports.")
