@@ -46,6 +46,7 @@ from sovereign_hq.sovereign.identity import (
     verify_presentation,
     wallet_key,
 )
+from sovereign_hq.sovereign.iot import run_agent, run_truck
 from sovereign_hq.sovereign.models import describe, hardening_problems, pin, verify
 from sovereign_hq.sovereign.residency import (
     RegionalKeyVault,
@@ -70,6 +71,8 @@ brand_app = typer.Typer(help="Entity verification: JSON-LD brand, did:web, trust
 sov_app.add_typer(brand_app, name="brand")
 hybrid_app = typer.Typer(help="Hybrid models: sovereign requests local, public ones to the cloud.")
 sov_app.add_typer(hybrid_app, name="hybrid")
+iot_app = typer.Typer(help="Physical AI: reefer sensors and actuators over MQTT.")
+sov_app.add_typer(iot_app, name="iot")
 console = Console()
 
 
@@ -528,3 +531,24 @@ def hybrid_ask(
     console.print(f"[bold]{routed.label}[/] -> [bold]{routed.target}[/] {reasons}")
     console.print(f"[dim]Sent:[/] {routed.sent}")
     console.print(routed.answer)
+
+
+@iot_app.command("truck")
+def iot_truck(
+    unit: Annotated[str, typer.Argument(help="The reefer unit, e.g. RF-07")] = "RF-07",
+    minutes: Annotated[int, typer.Option(min=1, help="Simulated minutes to run")] = 60,
+    tick: Annotated[float, typer.Option(min=0.05, help="Real seconds per minute")] = 0.5,
+    fault_at: Annotated[int | None, typer.Option(help="Minute a compressor fault starts")] = None,
+) -> None:
+    """Run the simulated reefer and its edge controller (sensors, interlock, actuator)."""
+    settings = get_settings()
+    console.print(f"Truck {unit}: {minutes} simulated minutes, broker {settings.mqtt_host}")
+    run_truck(unit, settings.mqtt_host, settings.mqtt_port, minutes, tick, fault_at, console.print)
+
+
+@iot_app.command("agent")
+def iot_agent(unit: Annotated[str, typer.Argument(help="The reefer unit")] = "RF-07") -> None:
+    """Run the reefer agent: read telemetry, keep 2–8 °C, send compressor commands."""
+    settings = get_settings()
+    console.print(f"Reefer agent for {unit} listening on {settings.mqtt_host}:{settings.mqtt_port}")
+    run_agent(unit, settings.mqtt_host, settings.mqtt_port, console.print)

@@ -117,6 +117,8 @@ class Settings(BaseSettings):
     cloud_base_url: str = "http://localhost:11434/v1"
     cloud_api_key: SecretStr = SecretStr("ollama")
     cloud_model: str = "qwen3.5:4b"
+    mqtt_host: str = "localhost"
+    mqtt_port: int = Field(default=1883, ge=1, le=65535)
 
 
 @lru_cache
