@@ -95,6 +95,34 @@ services:
     ports:
       - "8301:8301"
 
+  ollama-private:
+    image: ollama/ollama:0.40.16
+    container_name: shq-ollama-private
+    profiles: ["private"]
+    networks:
+      - sealed  # the only network: no internet, no published ports
+    volumes:
+      - ollama-models:/root/.ollama  # the weights you already pulled, loaded from local storage
+    environment:
+      OLLAMA_NUM_PARALLEL: "4"  # four agents can think at the same time
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"  # half the memory of f16 for each agent's context
+      OLLAMA_KEEP_ALIVE: "30m"
+
+  private-bench:
+    image: python:3.13.18-slim-trixie
+    container_name: shq-private-bench
+    profiles: ["private"]
+    networks:
+      - sealed
+    depends_on:
+      - ollama-private
+    volumes:
+      - ./scripts/private_bench.py:/bench.py:ro
+    command: ["python", "/bench.py", "http://ollama-private:11434", "qwen3.5:4b"]
+
   sealed-probe:
     image: python:3.13.18-slim-trixie
     container_name: shq-sealed-probe

@@ -112,6 +112,7 @@ class Settings(BaseSettings):
     egress_policy_file: Path = Path("agents/egress.yaml")
     egress_log: Path = Path("data/state/sovereign/egress.jsonl")
     residency_file: Path = Path("agents/residency.yaml")
+    models_lock_file: Path = Path("data/state/sovereign/models.lock.json")
 
 
 @lru_cache
