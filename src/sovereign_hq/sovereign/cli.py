@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated
 
 import httpx
+import numpy as np
 import typer
 import yaml
 from ollama import Client
@@ -48,6 +49,7 @@ from sovereign_hq.sovereign.identity import (
 )
 from sovereign_hq.sovereign.iot import run_agent, run_truck
 from sovereign_hq.sovereign.models import describe, hardening_problems, pin, verify
+from sovereign_hq.sovereign.physical import decide
 from sovereign_hq.sovereign.residency import (
     RegionalKeyVault,
     ResidencyPolicy,
@@ -56,6 +58,18 @@ from sovereign_hq.sovereign.residency import (
     border_check,
     load_residency,
     save_sealed,
+)
+from sovereign_hq.sovereign.twin import (
+    GateRules,
+    PolicyRefused,
+    evaluate,
+    load_signed_policy,
+    q_policy,
+    rule_policy,
+    save_policy,
+    sign_policy,
+    train,
+    transfer_gate,
 )
 
 sov_app = typer.Typer(help="Sovereignty: borders, identity and private models (Module 10).")
@@ -73,6 +87,8 @@ hybrid_app = typer.Typer(help="Hybrid models: sovereign requests local, public o
 sov_app.add_typer(hybrid_app, name="hybrid")
 iot_app = typer.Typer(help="Physical AI: reefer sensors and actuators over MQTT.")
 sov_app.add_typer(iot_app, name="iot")
+twin_app = typer.Typer(help="Sim-to-real: train in the digital twin, gate, sign.")
+sov_app.add_typer(twin_app, name="twin")
 console = Console()
 
 
@@ -547,8 +563,63 @@ def iot_truck(
 
 
 @iot_app.command("agent")
-def iot_agent(unit: Annotated[str, typer.Argument(help="The reefer unit")] = "RF-07") -> None:
+def iot_agent(
+    unit: Annotated[str, typer.Argument(help="The reefer unit")] = "RF-07",
+    policy: Annotated[bool, typer.Option(help="Use the signed, trained policy (Lab 98)")] = False,
+) -> None:
     """Run the reefer agent: read telemetry, keep 2–8 °C, send compressor commands."""
     settings = get_settings()
+    choose = decide
+    if policy:
+        public = agent_key(settings.twin_dir, "fleet").public_key()
+        try:
+            choose = load_signed_policy(settings.twin_dir / "policy.json", public)
+        except (PolicyRefused, FileNotFoundError) as error:
+            console.print(f"[red]Policy refused:[/] {error}")
+            raise typer.Exit(1) from error
+        console.print("Loaded the signed policy from the digital twin.")
     console.print(f"Reefer agent for {unit} listening on {settings.mqtt_host}:{settings.mqtt_port}")
-    run_agent(unit, settings.mqtt_host, settings.mqtt_port, console.print)
+    run_agent(unit, settings.mqtt_host, settings.mqtt_port, console.print, policy=choose)
+
+
+@twin_app.command("train")
+def twin_train(
+    episodes: Annotated[int, typer.Option(min=100, help="Practice runs in the twin")] = 2000,
+    seed: Annotated[int, typer.Option(help="Makes the training repeatable")] = 7,
+) -> None:
+    """Train a cooling policy with Q-learning in randomized digital twins."""
+    started = time.perf_counter()
+    q = train(episodes, seed)
+    path = get_settings().twin_dir / "policy.json"
+    digest = save_policy(path, q, {"episodes": episodes, "seed": seed, "algorithm": "q-learning"})
+    path.with_suffix(".sig").unlink(missing_ok=True)  # a new policy must pass the gate again
+    took = time.perf_counter() - started
+    console.print(f"Trained {episodes} episodes in {took:.0f} s. Weights {digest[:16]} in {path}")
+
+
+@twin_app.command("gate")
+def twin_gate(episodes: Annotated[int, typer.Option(min=10)] = 50) -> None:
+    """The transfer gate: test the policy in unseen twins; sign it only if it passes."""
+    settings = get_settings()
+    path = settings.twin_dir / "policy.json"
+    q = np.array(json.loads(path.read_text(encoding="utf-8"))["q"])
+    trained = evaluate(q_policy(q), episodes, seed=10_000)
+    baseline = evaluate(rule_policy, episodes, seed=10_000)
+    table = Table(title=f"Transfer gate ({episodes} unseen randomized twins)")
+    for column in ("Policy", "In 2-8 °C", "Worst run", "Switches per hour"):
+        table.add_column(column)
+    for name, scores in (("trained (Q-learning)", trained), ("hand-written rule", baseline)):
+        table.add_row(
+            name,
+            f"{scores.in_band:.1%}",
+            f"{scores.worst:.1%}",
+            f"{scores.switches_per_hour:.1f}",
+        )
+    console.print(table)
+    problems = transfer_gate(trained, baseline, GateRules())
+    for problem in problems:
+        console.print(f"[red]Gate:[/] {problem}")
+    if problems:
+        raise typer.Exit(1)
+    signature = sign_policy(path, agent_key(settings.twin_dir, "fleet"))
+    console.print(f"[green]Passed.[/] Signed for the fleet: {signature}")
