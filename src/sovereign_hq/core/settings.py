@@ -119,6 +119,7 @@ class Settings(BaseSettings):
     cloud_model: str = "qwen3.5:4b"
     mqtt_host: str = "localhost"
     mqtt_port: int = Field(default=1883, ge=1, le=65535)
+    twin_dir: Path = Path("data/state/sovereign/twin")
 
 
 @lru_cache
