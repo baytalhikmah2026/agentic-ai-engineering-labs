@@ -1,6 +1,6 @@
-# 👋 Welcome to the Agentic AI Engineering: 100 Labs to Production-Ready Systems Labs!
+# 👋 Welcome to the AI Agents Course: 100 Labs from MCP to Multi-Agent Labs!
 
-This is the companion code for the Udemy course **Agentic AI Engineering: 100 Labs to Production-Ready Systems** by Bayt Al Hikmah. Over 100 hands-on labs you'll build Sovereign HQ, the AI-agent headquarters of a cross-border logistics company, one small step at a time. 🛠️
+This is the companion code for the Udemy course **[AI Agents Course: 100 Labs from MCP to Multi-Agent](https://www.udemy.com/course/agentic-ai-engineering/)** by Bayt Al Hikmah. Over 100 hands-on labs you'll build Sovereign HQ, the AI-agent headquarters of a cross-border logistics company, one small step at a time. 🛠️
 
 Every lab has its own snapshot, so if you ever get stuck or just want to peek ahead, the finished code for that lab is one click away. 🙂
 
@@ -157,6 +157,10 @@ cross-border shipments, built step by step in the course *Agentic AI Engineering
 Everything runs on your own computer: Python 3.13 with uv, and local models served by Ollama in Docker.
 
 Start: run `uv sync`, then `docker compose up -d`, then `uv run sovereign-hq check`.
+
+## 🎓 The full course
+
+The videos and the full step-by-step guide for every lab are in the Udemy course [AI Agents Course: 100 Labs from MCP to Multi-Agent](https://www.udemy.com/course/agentic-ai-engineering/) by Bayt Al Hikmah.
 
 ---
 
