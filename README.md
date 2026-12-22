@@ -19,6 +19,23 @@ cd agentic-ai-engineering-labs
 git checkout lab-12
 ```
 
+## 📄 Cheat sheets, one per module
+
+One picture you can walk around in 3D, with every command, the key words, common errors and interview questions. Open the interactive page, or print the PDF and pin it above your desk. 📌
+
+| Module | Interactive page | PDF |
+|---|---|---|
+| Module 1: Foundations of Agentic Logic & Determinism | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-01.html) | [PDF](cheatsheets/1%20Module%2001%20Cheat%20Sheet.pdf) |
+| Module 2: Cognitive Memory Architectures & Shared State | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-02.html) | [PDF](cheatsheets/1%20Module%2002%20Cheat%20Sheet.pdf) |
+| Module 3: The Model Context Protocol (MCP) – "USB-C for AI" | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-03.html) | [PDF](cheatsheets/1%20Module%2003%20Cheat%20Sheet.pdf) |
+| Module 4: Multi-Agent Orchestration & Design Patterns | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-04.html) | [PDF](cheatsheets/1%20Module%2004%20Cheat%20Sheet.pdf) |
+| Module 5: Confidential Computing & Hardware-Rooted Security | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-05.html) | [PDF](cheatsheets/1%20Module%2005%20Cheat%20Sheet.pdf) |
+| Module 6: Agentic Commerce & The AP2 Protocol | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-06.html) | [PDF](cheatsheets/1%20Module%2006%20Cheat%20Sheet.pdf) |
+| Module 7: AgentOps, Observability & Evaluation | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-07.html) | [PDF](cheatsheets/1%20Module%2007%20Cheat%20Sheet.pdf) |
+| Module 8: Autonomous Self-Healing & Agentic MLOps | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-08.html) | [PDF](cheatsheets/1%20Module%2008%20Cheat%20Sheet.pdf) |
+| Module 9: Agent2Agent (A2A) & Federated Swarms | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-09.html) | [PDF](cheatsheets/1%20Module%2009%20Cheat%20Sheet.pdf) |
+| Module 10: Sovereign Autonomous Workforces & PhD Capstone | [Open](https://baytalhikmah2026.github.io/agentic-ai-engineering-labs/cheatsheets/module-10.html) | [PDF](cheatsheets/1%20Module%2010%20Cheat%20Sheet.pdf) |
+
 ## Module 1: Foundations of Agentic Logic & Determinism
 
 - [Lab 1: Architecting the "Zero-Failure" Local Environment](https://github.com/baytalhikmah2026/agentic-ai-engineering-labs/tree/lab-01)
