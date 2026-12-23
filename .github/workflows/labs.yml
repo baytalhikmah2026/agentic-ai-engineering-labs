@@ -1,0 +1,73 @@
+# Runs this repository's own project, lab checkpoint by lab checkpoint, on a clean machine.
+# Lives only on the branch "runs"; the commands are in plan.json. No secrets, read-only rights.
+name: labs
+on:
+  push:
+    branches: [runs]
+permissions:
+  contents: read
+concurrency:
+  group: labs
+  cancel-in-progress: true
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      suite: ${{ steps.p.outputs.suite }}
+      replay: ${{ steps.p.outputs.replay }}
+      windows: ${{ steps.p.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - id: p
+        run: |
+          echo "suite=$(jq -c '.suite.tags // []' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "replay=$(jq '.labs | length' plan.json)" >> "$GITHUB_OUTPUT"
+          echo "windows=$(jq '.windows | length' plan.json)" >> "$GITHUB_OUTPUT"
+  suite:
+    needs: plan
+    if: needs.plan.outputs.suite != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.plan.outputs.suite) }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {path: _run, persist-credentials: false}
+      - uses: actions/checkout@v7
+        with: {path: project, fetch-depth: 0, ref: "${{ matrix.tag }}", persist-credentials: false}
+      - run: python3 _run/replay.py suite "${{ matrix.tag }}"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: {name: "result-suite-${{ matrix.tag }}", path: result, retention-days: 30}
+  replay:
+    needs: plan
+    if: needs.plan.outputs.replay != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: {path: _run, persist-credentials: false}
+      - uses: actions/checkout@v7
+        with: {path: project, fetch-depth: 0, persist-credentials: false}
+      - run: python3 _run/replay.py labs
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: {name: result-replay, path: result, retention-days: 30}
+  windows:
+    needs: plan
+    if: needs.plan.outputs.windows != '0'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: {path: _run, persist-credentials: false}
+      - uses: actions/checkout@v7
+        with: {path: project, fetch-depth: 0, persist-credentials: false}
+      - run: python _run/replay.py windows
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: {name: result-windows, path: result, retention-days: 30}

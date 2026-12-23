@@ -1,0 +1,373 @@
+{
+ "project": "sovereign-hq",
+ "setup": [
+  "curl -LsSf https://astral.sh/uv/install.sh | sh",
+  "printf 'SHQ_CHAT_MODEL=qwen3.5:2b\\nSHQ_REQUEST_TIMEOUT=300\\n' > .env",
+  "uv sync",
+  "docker compose up -d",
+  "sleep 5; for i in 1 2 3; do docker compose exec -T ollama ollama pull qwen3.5:2b && break; sleep 5; done",
+  "for i in 1 2 3; do docker compose exec -T ollama ollama pull qwen3-embedding:0.6b && break; sleep 5; done"
+ ],
+ "setup_windows": [],
+ "env": {},
+ "overlay": [],
+ "labs": [
+  {
+   "n": 11,
+   "blocks": [
+    {
+     "id": "11.1",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "11.2",
+     "code": "uv run sovereign-hq chat \"I'm Anna from Nordwind Pharma. Which carriers could take SHP-1003?\" --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "11.3",
+     "code": "uv run sovereign-hq chat \"Which of those has the best on-time record?\" --user anna --thread $(sqlite3 data/state/hq.sqlite \"SELECT thread_id FROM threads WHERE user_id='anna' ORDER BY rowid LIMIT 1\")",
+     "timeout": 300
+    },
+    {
+     "id": "11.4",
+     "code": "uv run sovereign-hq chat \"What did Anna ask?\" --user bilal --thread $(sqlite3 data/state/hq.sqlite \"SELECT thread_id FROM threads WHERE user_id='anna' ORDER BY rowid LIMIT 1\")",
+     "timeout": 300
+    },
+    {
+     "id": "11.5",
+     "code": "uv run sovereign-hq threads --user anna",
+     "timeout": 300
+    }
+   ]
+  },
+  {
+   "n": 12,
+   "blocks": [
+    {
+     "id": "12.1",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "12.2",
+     "code": "uv run sovereign-hq chat \"Please remember that I work for Nordwind Pharma and that I prefer sea freight whenever the cargo allows it.\" --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "12.3",
+     "code": "uv run sovereign-hq memory show --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "12.4",
+     "code": "uv run sovereign-hq chat \"Which carrier would you suggest for SHP-1010?\" --user anna",
+     "timeout": 300
+    }
+   ]
+  },
+  {
+   "n": 13,
+   "blocks": [
+    {
+     "id": "13.1",
+     "code": "docker compose up -d\ndocker exec shq-redis redis-cli ping",
+     "timeout": 300
+    },
+    {
+     "id": "13.2",
+     "code": "uv add redis==8.1.0",
+     "timeout": 300
+    },
+    {
+     "id": "13.3",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "13.4",
+     "code": "uv run sovereign-hq memory sync --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "13.5",
+     "code": "uv run sovereign-hq memory search \"SHP-1003 vaccines\" --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "13.6",
+     "code": "uv run sovereign-hq chat \"What did I ask you about SHP-1003 before, and what did you tell me?\" --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "13.7",
+     "code": "docker exec shq-redis redis-cli --scan --pattern \"shq:recall:*\" --count 100",
+     "timeout": 300
+    },
+    {
+     "id": "13.8",
+     "code": "docker exec shq-redis redis-cli TTL shq:recall:$(sqlite3 data/state/hq.sqlite \"SELECT thread_id FROM threads WHERE user_id='anna' ORDER BY rowid LIMIT 1\"):1",
+     "timeout": 300
+    }
+   ]
+  },
+  {
+   "n": 14,
+   "blocks": [
+    {
+     "id": "14.1",
+     "code": "uv add duckdb==2.0.0",
+     "timeout": 300
+    },
+    {
+     "id": "14.2",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "14.3",
+     "code": "uv run python scripts/seed_history.py",
+     "timeout": 300
+    },
+    {
+     "id": "14.4",
+     "code": "uv run sovereign-hq memory archive",
+     "timeout": 300
+    },
+    {
+     "id": "14.5",
+     "code": "uv run sovereign-hq memory search \"vaccine customs\" --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "14.6",
+     "code": "uv run sovereign-hq memory search-archive vaccine --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "14.7",
+     "code": "uv run sovereign-hq memory search-archive vaccine --user anna --since 2026-11-04",
+     "timeout": 300
+    },
+    {
+     "id": "14.8",
+     "code": "uv run sovereign-hq chat \"Did one of our vaccine shipments ever get stuck at customs, and why?\" --user anna --profile customs_clerk",
+     "timeout": 300
+    }
+   ]
+  },
+  {
+   "n": 15,
+   "blocks": [
+    {
+     "id": "15.1",
+     "code": "docker compose up -d\ndocker compose ps",
+     "timeout": 300
+    },
+    {
+     "id": "15.2",
+     "code": "uv add chromadb-client==1.5.9 pinecone==10.3.0",
+     "timeout": 300
+    },
+    {
+     "id": "15.3",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "15.4",
+     "code": "uv run sovereign-hq memory ingest",
+     "timeout": 300
+    },
+    {
+     "id": "15.5",
+     "code": "uv run sovereign-hq memory ask-docs \"What if the medicine gets too warm on the way?\"",
+     "timeout": 300
+    },
+    {
+     "id": "15.6",
+     "code": "uv run sovereign-hq memory ask-docs \"Which customers had problems with us?\" --sentiment negative",
+     "timeout": 300
+    },
+    {
+     "id": "15.7",
+     "code": "uv run sovereign-hq memory ask-docs \"What does this customer expect from us?\" --customer \"Nordwind Pharma\" --k 2",
+     "timeout": 300
+    },
+    {
+     "id": "15.8",
+     "code": "docker compose --profile pinecone up -d\nuv run sovereign-hq memory ingest --store pinecone\nuv run sovereign-hq memory ask-docs \"What if the medicine gets too warm on the way?\" --store pinecone",
+     "timeout": 300
+    }
+   ]
+  },
+  {
+   "n": 16,
+   "blocks": [
+    {
+     "id": "16.1",
+     "code": "uv add fastembed==0.9.1",
+     "timeout": 300
+    },
+    {
+     "id": "16.2",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "16.3",
+     "code": "uv run sovereign-hq memory retrieve \"What if the medicine gets too warm on the way?\"",
+     "timeout": 300
+    },
+    {
+     "id": "16.4",
+     "code": "uv run sovereign-hq memory retrieve \"Where can I find the best pizza in Naples?\"",
+     "timeout": 300
+    },
+    {
+     "id": "16.5",
+     "code": "uv run sovereign-hq chat \"What has to happen if one of our vaccine shipments gets too warm for more than an hour?\" --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "16.6",
+     "code": "uv run sovereign-hq chat \"Do we transport live animals?\" --user anna",
+     "timeout": 300
+    }
+   ]
+  },
+  {
+   "n": 17,
+   "blocks": [
+    {
+     "id": "17.1",
+     "code": "uv add networkx==3.7",
+     "timeout": 300
+    },
+    {
+     "id": "17.2",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "17.3",
+     "code": "uv run sovereign-hq memory graph-build",
+     "timeout": 300
+    },
+    {
+     "id": "17.4",
+     "code": "uv run sovereign-hq memory who \"our CTO\"",
+     "timeout": 300
+    },
+    {
+     "id": "17.5",
+     "code": "uv run sovereign-hq memory who \"Nordwind\"\nuv run sovereign-hq memory who \"Leila Hadad\"",
+     "timeout": 300
+    },
+    {
+     "id": "17.6",
+     "code": "uv run sovereign-hq chat \"Who is our CTO, and which carriers is she working with?\" --user anna",
+     "timeout": 300
+    }
+   ]
+  },
+  {
+   "n": 18,
+   "blocks": [
+    {
+     "id": "18.1",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "18.2",
+     "code": "uv run sovereign-hq memory summarize $(sqlite3 data/state/hq.sqlite \"SELECT thread_id FROM threads WHERE user_id='anna' ORDER BY rowid LIMIT 1\") --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "18.3",
+     "code": "uv run sovereign-hq memory audit $(sqlite3 data/state/hq.sqlite \"SELECT thread_id FROM threads WHERE user_id='anna' ORDER BY rowid LIMIT 1\") --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "18.4",
+     "code": "SHQ_HISTORY_TOKENS=200 uv run sovereign-hq chat \"Remind me: which shipment were we talking about, and which carriers fit it?\" --user anna --thread $(sqlite3 data/state/hq.sqlite \"SELECT thread_id FROM threads WHERE user_id='anna' ORDER BY rowid LIMIT 1\")",
+     "timeout": 300
+    }
+   ]
+  },
+  {
+   "n": 19,
+   "blocks": [
+    {
+     "id": "19.1",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "19.2",
+     "code": "uv run sovereign-hq chat \"What are our rules for cooled pharmaceutical shipments?\" --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "19.3",
+     "code": "uv run python scripts/cache_probe.py",
+     "timeout": 300
+    }
+   ]
+  },
+  {
+   "n": 20,
+   "blocks": [
+    {
+     "id": "20.1",
+     "code": "uv run pytest",
+     "timeout": 300
+    },
+    {
+     "id": "20.2",
+     "code": "( uv run sovereign-hq board watch ) > /tmp/bg-20.2.log 2>&1 &\nsleep 8; cat /tmp/bg-20.2.log",
+     "timeout": 300
+    },
+    {
+     "id": "20.3",
+     "code": "uv run sovereign-hq chat \"Plan SHP-1003: choose the best cooled carrier and post your plan on the team blackboard under the shipment ID. Do not book yet.\" --user anna",
+     "timeout": 300
+    },
+    {
+     "id": "20.4",
+     "code": "uv run sovereign-hq chat \"Read the dispatch section of the team blackboard. For the shipment planned there, check the customs rules of its destination and post what customs needs under the same shipment ID.\" --user anna --profile customs_clerk",
+     "timeout": 300
+    },
+    {
+     "id": "20.5",
+     "code": "uv run sovereign-hq board show",
+     "timeout": 300
+    }
+   ]
+  }
+ ],
+ "windows": [],
+ "suite": {
+  "setup": [
+   "curl -LsSf https://astral.sh/uv/install.sh | sh",
+   "uv sync"
+  ],
+  "run": [
+   "uv run pytest -q"
+  ],
+  "tags": [
+   "lab-10",
+   "lab-20",
+   "lab-30",
+   "lab-40",
+   "lab-50",
+   "lab-60",
+   "lab-70",
+   "lab-80",
+   "lab-90",
+   "lab-100"
+  ]
+ }
+}
